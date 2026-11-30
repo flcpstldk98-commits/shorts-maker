@@ -359,6 +359,8 @@ function syncDub(compT) {
 function seekVideo(t) {
   return new Promise(resolve => {
     if (!state.video.ready) return resolve();
+    // 0초 정각은 디코딩된 프레임이 없을 수 있어 아주 살짝 뒤로 둔다
+    t = Math.max(0.04, t);
     if (Math.abs(videoEl.currentTime - t) < 0.015 && videoEl.readyState >= 2) return resolve();
     let done = false;
     const finish = () => { if (done) return; done = true; videoEl.removeEventListener('seeked', finish); resolve(); };
@@ -459,7 +461,7 @@ function seekTo(t) {
     const d = s.end - s.start;
     if (t <= acc + d + 0.001) {
       const within = clamp(t - acc, 0, d);
-      videoEl.currentTime = s.start + within;
+      videoEl.currentTime = Math.max(0.04, s.start + within);
       break;
     }
     acc += d;
@@ -916,6 +918,7 @@ videoEl.addEventListener('loadedmetadata', () => {
   $('#srcState').textContent = '준비됨';
   autoFit();
   player.t = 0;
+  try { videoEl.currentTime = Math.max(0.04, Math.min(0.6, (videoEl.duration || 1) / 10)); } catch (e) { /* noop */ }
   renderAll(0);
   updateSummary();
   drawWave();

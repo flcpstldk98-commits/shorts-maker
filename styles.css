@@ -384,6 +384,12 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
 }
 .drop-veil.on{display:grid}
 
+/* 캔버스 렌더용 소스 요소: 화면 밖에 두되 숨기지 않아야 프레임이 디코딩됨 */
+.offscreen{
+  position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:.01;
+  pointer-events:none;transform:translateZ(0);
+}
+
 /* ── 반응형 ── */
 @media (max-width:1080px){
   .studio{grid-template-columns:1fr;height:auto}
