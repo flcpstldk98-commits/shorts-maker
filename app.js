@@ -1312,17 +1312,68 @@ $('#btnServerRec').addEventListener('click', async () => {
   }
 });
 
-function pickMime() {
-  const cands = [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-    'video/mp4;codecs=avc1,mp4a',
-    'video/mp4',
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-  ];
-  for (const c of cands) {
-    try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(c)) return c; } catch (e) { /* noop */ }
+const MIME_CANDIDATES = [
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a',
+  'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+
+function supportsMime(m) {
+  try { return !!(window.MediaRecorder && MediaRecorder.isTypeSupported(m)); } catch (e) { return false; }
+}
+
+/* isTypeSupported 는 통과해도 실제 인코더가 없어 0바이트가 나오는 경우가 있어
+   짧게 실제로 녹화해 보고 쓸 수 있는 형식만 고른다. */
+async function probeMime(mime) {
+  if (!supportsMime(mime)) return false;
+  const c = document.createElement('canvas');
+  c.width = 160; c.height = 284;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 284);
+  const stream = c.captureStream(15);
+  let ac2 = null, osc = null;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      ac2 = new AC();
+      osc = ac2.createOscillator();
+      const d = ac2.createMediaStreamDestination();
+      osc.connect(d);
+      osc.start();
+      stream.addTrack(d.stream.getAudioTracks()[0]);
+    }
+    let rec;
+    try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1500000 }); }
+    catch (e) { throw e; }
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => { rec.onstop = r; });
+    rec.start(70);
+    for (let i = 0; i < 7; i++) {
+      x.fillStyle = i % 2 ? '#111214' : '#EDEFF2';
+      x.fillRect(0, 0, 160, 284);
+      x.fillStyle = i % 2 ? '#EDEFF2' : '#111214';
+      x.fillRect(10, 10 + i * 12, 100, 60);
+      await wait(45);
+    }
+    try { rec.stop(); } catch (e) { /* noop */ }
+    await Promise.race([stopped, wait(1200)]);
+    return chunks.some(b => b.size > 0);
+  } catch (e) {
+    return false;
+  } finally {
+    try { if (osc) osc.stop(); } catch (e) { /* noop */ }
+    try { if (ac2) ac2.close(); } catch (e) { /* noop */ }
+  }
+}
+
+async function chooseMime() {
+  for (const m of MIME_CANDIDATES) {
+    if (!supportsMime(m)) continue;
+    if (await probeMime(m)) return m;
   }
   return 'video/webm';
 }
@@ -1339,7 +1390,7 @@ function setExportUI(running) {
   $('#expState').textContent = running ? '진행 중' : '대기';
 }
 
-async function startExport() {
+async function startExport(opts = {}) {
   if (state.export.running) return;
   if (!state.video.ready) return toast('먼저 영상 파일을 불러와 주세요.');
   if (!window.MediaRecorder) return toast('이 브라우저는 영상 녹화(MediaRecorder)를 지원하지 않습니다.');
@@ -1362,7 +1413,11 @@ async function startExport() {
   initAudio();
   if (actx && actx.state === 'suspended') await actx.resume();
 
-  let rec = null, chunks = [], mime = pickMime();
+  $('#expStatus').textContent = '사용할 영상 형식을 확인하는 중…';
+  const mime = opts.forceMime || await chooseMime();
+  $('#expStatus').textContent = `렌더링 준비 중… (총 ${tc(total)})`;
+
+  let rec = null, chunks = [];
   try {
     const vStream = exportCanvas.captureStream(30);
     const tracks = [...vStream.getVideoTracks()];
@@ -1419,7 +1474,12 @@ async function startExport() {
   const ext = type.includes('mp4') ? 'mp4' : 'webm';
   const blob = new Blob(chunks, { type });
   if (!blob.size) {
-    $('#expStatus').textContent = '결과 파일이 비었습니다. 다시 시도해 주세요.';
+    if (!opts.retry && !String(mime).includes('webm')) {
+      toast('MP4 인코더가 동작하지 않아 WebM으로 다시 시도합니다.');
+      return startExport({ forceMime: 'video/webm;codecs=vp8,opus', retry: true });
+    }
+    $('#expStatus').textContent = '결과 파일이 비었습니다. Chrome 최신 버전에서 다시 시도해 주세요.';
+    $('#expState').textContent = '실패';
     return;
   }
   const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
