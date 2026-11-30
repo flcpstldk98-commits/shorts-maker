@@ -1,0 +1,16 @@
+# 쇼츠 스튜디오 — 로컬 서버 의존성
+# pip install -r requirements.txt
+
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+
+# 링크 다운로드 (틱톡·유튜브·인스타)
+yt-dlp>=2024.4.9
+
+# 한국어 내레이션 생성
+edge-tts>=6.1.9
+
+# 오버레이 이미지 / 오디오 분석
+pillow>=10.0.0
+numpy>=1.26

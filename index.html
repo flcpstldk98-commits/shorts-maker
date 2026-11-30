@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>쇼츠 스튜디오 · 한국식 쇼츠 편집기</title>
+<meta name="description" content="해외 틱톡·유튜브 영상을 잘라 한국식 유튜브 쇼츠(1080×1920)로 만드는 브라우저 편집 스튜디오" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=Noto+Serif+KR:wght@400;600;900&display=swap" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span class="brand-name">쇼츠 스튜디오</span>
+    <span class="brand-sub">한국식 쇼츠 편집기</span>
+  </div>
+  <div class="top-actions">
+    <span class="server-badge" id="serverBadge"><i class="dot" id="serverDot"></i><span id="serverText">서버 미연결</span></span>
+    <button class="btn ghost" id="btnReset" type="button">초기화</button>
+    <button class="btn primary" id="btnExportTop" type="button">쇼츠 영상 만들기</button>
+  </div>
+</header>
+
+<div class="studio">
+
+  <!-- ─────────────── 좌측 편집 패널 ─────────────── -->
+  <aside class="editor" id="editor">
+
+    <!-- 1. 영상 소스 -->
+    <details class="sec" open>
+      <summary>
+        <span class="sec-num">1</span>
+        <span class="sec-title">영상 소스</span>
+        <span class="sec-state" id="srcState">없음</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="dropzone" id="dropZone" tabindex="0" role="button" aria-label="영상 파일 선택">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          <div class="dz-main">영상 파일을 끌어다 놓거나 클릭해서 선택</div>
+          <div class="dz-sub">MP4 · MOV · WEBM · M4V — 브라우저 안에서 바로 열립니다</div>
+          <input type="file" id="fileInput" accept="video/*" hidden />
+        </div>
+
+        <div class="file-meta" id="srcMeta" hidden>
+          <div class="file-thumb" id="srcThumb"></div>
+          <div class="file-info">
+            <b id="srcName">—</b>
+            <span id="srcSpec">—</span>
+          </div>
+          <button class="btn mini ghost" id="btnChangeFile" type="button">변경</button>
+        </div>
+
+        <div class="field-group">
+          <label class="lbl" for="urlInput">틱톡 · 유튜브 링크로 가져오기</label>
+          <div class="row">
+            <input class="input" id="urlInput" type="url" placeholder="https://www.tiktok.com/@user/video/123…  또는  https://youtu.be/…" spellcheck="false" />
+            <button class="btn dark" id="btnFetchUrl" type="button">가져오기</button>
+          </div>
+        </div>
+
+        <div class="server-line">
+          <span class="srv-label">로컬 서버</span>
+          <input class="input mono" id="serverBase" type="text" spellcheck="false" placeholder="http://127.0.0.1:8000" />
+          <button class="btn mini ghost" id="btnServerCheck" type="button">연결 확인</button>
+        </div>
+
+        <div class="notice" id="serverNotice">
+          <div class="notice-head">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.5"/></svg>
+            링크 자동 다운로드는 로컬 서버가 필요합니다
+          </div>
+          <p>
+            틱톡·유튜브는 브라우저에서 직접 영상을 내려받는 것을 막고 있습니다(교차 출처·CORS).
+            정적 호스팅(GitHub Pages)만으로는 링크 영상을 가져올 수 없습니다.
+          </p>
+          <ol class="notice-steps">
+            <li>내 PC에서 <code>shorts-maker</code> 폴더를 엽니다.</li>
+            <li><code>pip install -r requirements.txt</code></li>
+            <li><code>python server.py</code> 실행 후 이 페이지의 <b>연결 확인</b>을 누릅니다.</li>
+          </ol>
+          <div class="cmd-row">
+            <code id="cmdSample">cd shorts-maker &amp;&amp; pip install -r requirements.txt &amp;&amp; python server.py</code>
+            <button class="btn mini ghost" id="copyServerCmd" type="button">복사</button>
+          </div>
+          <p class="dim">서버 없이도 영상 파일을 직접 올리면 모든 편집·렌더링 기능을 그대로 쓸 수 있습니다.</p>
+        </div>
+
+        <div class="server-connected" id="serverConnected" hidden>
+          <span class="ok-dot"></span>
+          <span id="serverInfo">로컬 서버 연결됨</span>
+        </div>
+      </div>
+    </details>
+
+    <!-- 2. 하이라이트 클립 -->
+    <details class="sec" open>
+      <summary>
+        <span class="sec-num">2</span>
+        <span class="sec-title">하이라이트 클립</span>
+        <span class="sec-state" id="clipState">전체</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="clip-bar">
+          <span class="play-pos">재생 위치 <b id="nowPos">00:00.0</b></span>
+          <button class="btn mini ghost" id="btnClipFromNow" type="button">+ 이 지점부터 8초</button>
+          <button class="btn mini dark" id="btnAutoRec" type="button">집중 구간 자동 추천</button>
+          <button class="btn mini ghost" id="btnServerRec" type="button" hidden>서버 분석</button>
+        </div>
+
+        <div class="wave-wrap">
+          <canvas id="waveCanvas" height="72"></canvas>
+          <div class="wave-empty" id="waveEmpty">영상을 불러오면 오디오 파형이 표시됩니다</div>
+        </div>
+
+        <div class="clips" id="clipsList"></div>
+        <div class="empty-line" id="clipEmpty">클립이 없으면 전체 영상이 한 구간으로 쓰입니다.</div>
+
+        <div class="row row-end">
+          <button class="btn mini ghost" id="btnAddClip" type="button">+ 클립 추가</button>
+          <button class="btn mini ghost danger" id="btnClearClips" type="button">클립 비우기</button>
+        </div>
+        <p class="hint">클립은 위에서부터 순서대로 이어 붙습니다. ↑ ↓ 로 순서를 바꿀 수 있습니다.</p>
+      </div>
+    </details>
+
+    <!-- 3. 상단 -->
+    <details class="sec" open>
+      <summary>
+        <span class="sec-num">3</span>
+        <span class="sec-title">상단 · 채널과 제목</span>
+        <span class="sec-state" id="headState">1줄</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="logo-row">
+          <div class="logo-pick">
+            <div class="logo-circle" id="logoPreview">쇼</div>
+            <input type="file" id="logoInput" accept="image/*" hidden />
+            <button class="btn mini ghost" id="btnLogoPick" type="button">로고</button>
+            <button class="btn mini ghost" id="btnLogoClear" type="button">삭제</button>
+          </div>
+          <label class="switch"><input type="checkbox" id="chShow" checked /><span></span>프로필 표시</label>
+        </div>
+
+        <div class="grid2">
+          <div class="field-group">
+            <label class="lbl" for="chName">채널명</label>
+            <input class="input" id="chName" type="text" value="쇼츠 스튜디오" />
+          </div>
+          <div class="field-group">
+            <label class="lbl" for="chHandle">핸들</label>
+            <input class="input" id="chHandle" type="text" value="@shorts.studio" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="lbl" for="titleInput">후킹 제목 <span class="dim">(Enter 로 줄바꿈 · 2줄 권장)</span></label>
+          <textarea class="input area" id="titleInput" rows="2">원본 영상을
+한국식 쇼츠로</textarea>
+        </div>
+
+        <label class="switch"><input type="checkbox" id="titleShow" checked /><span></span>제목 표시</label>
+      </div>
+    </details>
+
+    <!-- 4. 하단 자막 -->
+    <details class="sec" open>
+      <summary>
+        <span class="sec-num">4</span>
+        <span class="sec-title">하단 자막 타임라인</span>
+        <span class="sec-state" id="subState">0개</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="clip-bar">
+          <button class="btn mini dark" id="btnSubsFromClips" type="button">클립별로 자동 생성</button>
+          <button class="btn mini ghost" id="btnAddSub" type="button">+ 자막 추가</button>
+          <span class="dim tiny">완성 영상 기준 시간</span>
+        </div>
+
+        <div class="subs" id="subsList"></div>
+        <div class="empty-line" id="subEmpty">자막이 없으면 영상만 나갑니다.</div>
+        <p class="hint">구간이 바뀌면 자막이 바뀝니다. 최대 2줄이 가장 깔끔합니다.</p>
+      </div>
+    </details>
+
+    <!-- 5. 출처 -->
+    <details class="sec">
+      <summary>
+        <span class="sec-num">5</span>
+        <span class="sec-title">출처 표기</span>
+        <span class="sec-state" id="srcTagState">표시</span>
+      </summary>
+      <div class="sec-body">
+        <div class="field-group">
+          <label class="lbl" for="sourceInput">출처 문구</label>
+          <input class="input" id="sourceInput" type="text" value="출처 : 원본 영상 · TikTok" />
+        </div>
+        <label class="switch"><input type="checkbox" id="sourceShow" checked /><span></span>출처 표시</label>
+        <p class="hint">원본 채널·방송사·연도를 적어두면 재사용 문의를 줄일 수 있습니다.</p>
+      </div>
+    </details>
+
+    <!-- 6. 스타일 -->
+    <details class="sec">
+      <summary>
+        <span class="sec-num">6</span>
+        <span class="sec-title">글꼴 · 레이아웃</span>
+        <span class="sec-state" id="styleState">고딕 굵게</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="field-group">
+          <span class="lbl">글꼴</span>
+          <div class="seg" id="fontSeg">
+            <button type="button" data-font="black" class="on">고딕 굵게</button>
+            <button type="button" data-font="regular">고딕 보통</button>
+            <button type="button" data-font="serif">명조</button>
+          </div>
+        </div>
+
+        <div class="range" data-range="titleSize">
+          <label>제목 크기 <output id="outTitleSize">88</output></label>
+          <input type="range" id="titleSize" min="52" max="128" step="1" value="88" />
+        </div>
+
+        <div class="range" data-range="subSize">
+          <label>자막 크기 <output id="outSubSize">74</output></label>
+          <input type="range" id="subSize" min="40" max="104" step="1" value="74" />
+        </div>
+
+        <div class="range" data-range="topH">
+          <label>상단 여백 <output id="outTopH">560</output></label>
+          <input type="range" id="topH" min="360" max="820" step="4" value="560" />
+        </div>
+
+        <div class="range" data-range="vidH">
+          <label>영상 높이 <output id="outVidH">880</output></label>
+          <input type="range" id="vidH" min="420" max="1180" step="4" value="880" />
+        </div>
+
+        <div class="range" data-range="zoom">
+          <label>영상 줌 <output id="outZoom">1.00×</output></label>
+          <input type="range" id="zoom" min="100" max="220" step="1" value="100" />
+        </div>
+
+        <div class="range" data-range="offY">
+          <label>영상 상하 위치 <output id="outOffY">0</output></label>
+          <input type="range" id="offY" min="-100" max="100" step="1" value="0" />
+        </div>
+
+        <label class="switch"><input type="checkbox" id="subShow" checked /><span></span>하단 자막 표시</label>
+        <button class="btn mini ghost" id="btnFitVideo" type="button">영상 비율에 맞춰 자동 배치</button>
+      </div>
+    </details>
+
+    <!-- 7. 더빙 -->
+    <details class="sec">
+      <summary>
+        <span class="sec-num">7</span>
+        <span class="sec-title">한국어 내레이션</span>
+        <span class="sec-state" id="dubState">없음</span>
+      </summary>
+      <div class="sec-body">
+
+        <div class="field-group">
+          <label class="lbl" for="dubScript">대본 <span class="dim">(미리듣기용)</span></label>
+          <textarea class="input area" id="dubScript" rows="4" placeholder="예) 88세 할아버지가 매일 팔찌를 만드는 이유, 지금 보여드립니다."></textarea>
+        </div>
+
+        <div class="row">
+          <select class="input" id="dubVoice"></select>
+          <button class="btn mini dark" id="btnTtsPreview" type="button">미리듣기</button>
+          <button class="btn mini ghost" id="btnTtsStop" type="button">정지</button>
+        </div>
+
+        <div class="row">
+          <input type="file" id="dubFile" accept="audio/*" hidden />
+          <button class="btn mini ghost" id="btnDubPick" type="button">더빙 오디오 업로드 (mp3·wav)</button>
+          <button class="btn mini ghost" id="btnServerTts" type="button" disabled>서버 TTS</button>
+        </div>
+
+        <div class="dub-info" id="dubInfo" hidden>
+          <span class="dub-name" id="dubName">—</span>
+          <button class="btn mini ghost danger" id="btnDubClear" type="button">제거</button>
+        </div>
+
+        <div class="range" data-range="origVol">
+          <label>원본 음성 <output id="outOrigVol">100%</output></label>
+          <input type="range" id="origVol" min="0" max="150" step="1" value="100" />
+        </div>
+
+        <div class="range" data-range="dubVol">
+          <label>더빙 음성 <output id="outDubVol">100%</output></label>
+          <input type="range" id="dubVol" min="0" max="150" step="1" value="100" />
+        </div>
+
+        <p class="hint">
+          브라우저 음성 합성은 <b>미리듣기 전용</b>이라 영상 파일에 담을 수 없습니다.
+          내레이션을 실제로 넣으려면 녹음/생성한 오디오를 업로드하거나, 로컬 서버의 <b>서버 TTS</b>를 쓰세요.
+        </p>
+      </div>
+    </details>
+
+    <!-- 8. 내보내기 -->
+    <details class="sec" open>
+      <summary>
+        <span class="sec-num">8</span>
+        <span class="sec-title">내보내기</span>
+        <span class="sec-state" id="expState">대기</span>
+      </summary>
+      <div class="sec-body">
+        <dl class="spec-list">
+          <div><dt>해상도</dt><dd>1080 × 1920</dd></div>
+          <div><dt>프레임</dt><dd>30fps</dd></div>
+          <div><dt>총 길이</dt><dd id="expDuration">00:00.0</dd></div>
+          <div><dt>클립 / 자막</dt><dd id="expCounts">0 / 0</dd></div>
+        </dl>
+        <div class="row">
+          <button class="btn primary" id="btnExport" type="button" style="flex:1">쇼츠 영상 만들기</button>
+          <button class="btn ghost" id="btnServerRender" type="button" hidden>서버에서 MP4 렌더</button>
+        </div>
+        <p class="hint">영상 길이만큼 실시간으로 렌더링됩니다. 탭을 닫거나 다른 창으로 가면 끊길 수 있습니다.</p>
+      </div>
+    </details>
+
+    <p class="legal">원본 영상의 사용 권한은 직접 확인하세요. 출처 표기만으로 저작권 문제가 해결되지는 않습니다.</p>
+  </aside>
+
+  <!-- ─────────────── 우측 미리보기 ─────────────── -->
+  <section class="stage">
+
+    <div class="stage-head">
+      <div class="stage-title">실시간 미리보기 <span class="dim">1080 × 1920 · 9:16</span></div>
+      <div class="chips">
+        <span class="chip" id="chipDuration">00:00</span>
+        <span class="chip" id="chipClips">전체 영상</span>
+      </div>
+    </div>
+
+    <div class="preview-col">
+      <div class="preview-wrap" id="previewWrap">
+        <canvas id="preview" width="540" height="960"></canvas>
+        <div class="preview-tag" id="previewTag">미리보기</div>
+      </div>
+
+      <div class="transport">
+        <button class="play-btn" id="btnPlayPause" type="button" aria-label="재생">
+          <svg id="iconPlay" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+          <svg id="iconPause" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg>
+        </button>
+        <div class="seek-wrap">
+          <input type="range" id="seek" min="0" max="1000" value="0" step="1" />
+          <div class="seek-marks" id="seekMarks"></div>
+        </div>
+        <span class="time"><b id="timeNow">00:00.0</b> / <span id="timeTotal">00:00.0</span></span>
+      </div>
+    </div>
+
+    <div class="export-panel" id="exportPanel">
+      <div class="exp-row">
+        <div class="exp-bar"><i id="expFill"></i></div>
+        <span class="exp-pct" id="expPct">0%</span>
+      </div>
+      <div class="exp-status" id="expStatus">렌더링을 시작하면 진행률이 표시됩니다.</div>
+      <div class="exp-actions" id="expActions" hidden>
+        <button class="btn mini ghost" id="btnCancelExport" type="button">중단</button>
+      </div>
+
+      <div class="result" id="resultBox" hidden>
+        <video id="resultVideo" controls playsinline></video>
+        <div class="result-meta">
+          <div>
+            <b id="resultName">shorts.webm</b>
+            <span id="resultSize" class="dim">—</span>
+          </div>
+          <a class="btn mini dark" id="resultDownload" download>다운로드</a>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<video id="sourceVideo" playsinline crossorigin="anonymous" hidden></video>
+<audio id="dubAudio" playsinline hidden></audio>
+
+<script src="app.js"></script>
+</body>
+</html>
