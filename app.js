@@ -1162,6 +1162,8 @@ function loadVoices() {
     const hit = Array.from(dubVoice.options).some(o => o.value === preferredVoice);
     if (hit) dubVoice.value = preferredVoice;
   }
+  // 음성 목록이 바뀌며 선택값이 사라지면 빈칸으로 보이므로 첫 음성을 골라 둔다
+  if (!dubVoice.value && dubVoice.options.length) dubVoice.selectedIndex = 0;
 }
 loadVoices();
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = loadVoices;
