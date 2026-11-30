@@ -204,13 +204,20 @@ function drawHeader(ctx, topH) {
 
   const titleH = lines.length ? lines.length * lineH : 0;
   const gapTitle = 62;
-  const titleTop = topH - gapTitle - titleH;
+  const gapProfile = 32;
+  const logoD = 104, rowH = 108;
+
+  let titleTop = topH - gapTitle - titleH;
+  let profileTop = titleTop - gapProfile - rowH;
+  // 상단 여백이 좁아도 프로필·제목이 화면 밖으로 나가지 않게 아래로 밀어준다
+  const overflow = state.head.show ? Math.max(0, 40 - profileTop) : Math.max(0, 40 - titleTop);
+  if (overflow > 0) {
+    titleTop += overflow;
+    profileTop += overflow;
+  }
 
   // 프로필
   if (state.head.show) {
-    const logoD = 104, rowH = 108;
-    const gapProfile = 32;
-    const profileTop = titleTop - gapProfile - rowH;
     const cy = profileTop + rowH / 2;
     const cx = padX + logoD / 2;
 
@@ -716,7 +723,20 @@ $('#btnAutoRec').addEventListener('click', async () => {
   const peaks = state.video.peaks;
   const win = state.video.peakWin || 0.2;
 
-  if (!peaks) return toast('오디오 분석에 실패했습니다. 구간을 직접 추가해 주세요.');
+  if (!peaks) {
+    // 오디오가 없거나 분석이 안 되는 원본은 균등 분할로 제안
+    const dur = state.video.duration || 0;
+    const n = Math.min(3, Math.max(1, Math.floor(dur / 12) || 1));
+    const segLen = Math.min(10, dur / n);
+    state.clips = Array.from({ length: n }, (_, i) => ({
+      id: uid(),
+      start: +(segLen * i).toFixed(1),
+      end: +(segLen * (i + 1)).toFixed(1),
+    }));
+    clipsChange();
+    if (!state.subs.length) buildSubsFromClips();
+    return toast('오디오가 없어 같은 길이로 나눠 추천했습니다. 구간은 직접 조정하세요.');
+  }
 
   const scores = peaks.slice();
   // 스무딩
@@ -879,7 +899,10 @@ function setVideoFile(file) {
   $('#srcName').textContent = file.name;
   $('#srcSpec').textContent = '읽는 중…';
   $('#srcState').textContent = '불러오는 중';
-  analyzeWaveform(file);
+  $('#waveEmpty').textContent = '오디오를 분석하는 중…';
+  analyzeWaveform(file).then(ok => {
+    if (!ok) $('#waveEmpty').textContent = '이 영상에는 오디오 트랙이 없어 파형을 그릴 수 없습니다';
+  });
 }
 
 videoEl.addEventListener('loadedmetadata', () => {
@@ -931,9 +954,9 @@ $('#btnChangeFile').addEventListener('click', () => fileInput.click());
 function autoFit() {
   const vw = state.video.w || 16, vh = state.video.h || 9;
   const full = Math.round((W * vh) / vw);
-  const vidH = clamp(full, 420, 1150);
+  const vidH = clamp(full, 420, 880);
   state.style.vidH = vidH;
-  state.style.topH = clamp(Math.round((H - vidH) * 0.52), 360, 820);
+  state.style.topH = clamp(Math.round((H - vidH) * 0.45), 520, 700);
   $('#vidH').value = String(state.style.vidH);
   $('#topH').value = String(state.style.topH);
   $('#outVidH').textContent = String(state.style.vidH);
