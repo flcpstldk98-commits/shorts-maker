@@ -50,15 +50,29 @@ W, H = 1080, 1920
 FPS = 30
 
 app = FastAPI(title="쇼츠 스튜디오 로컬 서버", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_private_network=True,
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
-)
+
+
+def _cors_supports_private_network() -> bool:
+    """starlette 0.51+ 에만 allow_private_network 가 있다. 없으면 그냥 빼고 띄운다."""
+    try:
+        import inspect
+
+        return "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters
+    except Exception:  # noqa: BLE001
+        return False
+
+
+CORS_HAS_PNA = _cors_supports_private_network()
+_cors_options: dict[str, Any] = {
+    "allow_origins": ["*"],
+    "allow_credentials": False,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+    "expose_headers": ["*"],
+}
+if CORS_HAS_PNA:
+    _cors_options["allow_private_network"] = True
+app.add_middleware(CORSMiddleware, **_cors_options)
 
 
 # ─────────────────────────── 도구 확인 ───────────────────────────
@@ -83,6 +97,7 @@ def health() -> dict:
         "edge_tts": has_module("edge_tts"),
         "pillow": has_module("PIL"),
         "numpy": has_module("numpy"),
+        "pna": CORS_HAS_PNA,
         "work_dir": str(WORK),
     }
 
@@ -789,6 +804,12 @@ def static_file(path: str):
 def _warmup() -> None:
     """첫 요청 지연을 줄이기 위해 백그라운드로 도구 상태를 확인합니다."""
     threading.Thread(target=lambda: (has_ffmpeg(), has_module("yt_dlp"), has_module("edge_tts")), daemon=True).start()
+    if not CORS_HAS_PNA:
+        print(
+            "[안내] starlette 가 낮아 Private Network Access 프리플라이트가 꺼졌습니다.\n"
+            "       GitHub Pages 같은 https 페이지에서 이 서버로 요청이 막히면:\n"
+            "       pip install -U fastapi starlette  (starlette 0.51 이상 필요)"
+        )
 
 
 if __name__ == "__main__":

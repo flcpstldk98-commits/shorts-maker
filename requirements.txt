@@ -4,6 +4,9 @@
 fastapi>=0.110
 uvicorn[standard]>=0.27
 python-multipart>=0.0.9
+# https(GitHub Pages) 페이지에서 이 서버로 붙을 때 필요한 Private Network Access 프리플라이트는
+# starlette 0.51+ 에서만 켜집니다. 막히면: pip install -U fastapi starlette
+starlette>=0.51
 
 # 링크 다운로드 (틱톡·유튜브·인스타)
 yt-dlp>=2024.4.9
