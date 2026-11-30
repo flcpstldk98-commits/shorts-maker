@@ -2311,7 +2311,16 @@ $('#btnReset').addEventListener('click', () => {
   renderClips();
   renderSubs();
   renderAll(0);
-  saveMuted = false;
+  // 초기화 직후에는 저장하지 않는다 — 다음 입력이 있을 때부터 다시 저장
+  saveMuted = true;
+  const arm = () => {
+    saveMuted = false;
+    document.removeEventListener('input', arm, true);
+    document.removeEventListener('change', arm, true);
+    scheduleSave();
+  };
+  document.addEventListener('input', arm, true);
+  document.addEventListener('change', arm, true);
   toast('작업 내용과 저장된 기록을 모두 지웠습니다.');
 });
 
