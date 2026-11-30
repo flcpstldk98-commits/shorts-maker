@@ -2025,6 +2025,7 @@ let saveMuted = false;
 let storageWarned = false;
 let restoredSnap = null;       // 복원한 작업 스냅숏(같은 영상 재선택 판별용)
 let keepRestoredOnLoad = false;
+let savedVideoMeta = null;     // 이번 세션에 영상이 없어도 기억해 두는 직전 영상 정보
 
 function compactDataUrl(img, max = 256) {
   try {
@@ -2068,7 +2069,7 @@ function snapshotWork() {
     auto: { tone: state.auto.tone },
     video: state.video.name
       ? { name: state.video.name, size: state.video.size, duration: state.video.duration, w: state.video.w, h: state.video.h }
-      : null,
+      : savedVideoMeta,
   };
 }
 
@@ -2105,6 +2106,7 @@ function clearSavedWork() {
   try { localStorage.removeItem(STORE_KEY); } catch (e) { /* noop */ }
   restoredSnap = null;
   keepRestoredOnLoad = false;
+  savedVideoMeta = null;
   hideRestoreNote();
 }
 
@@ -2225,6 +2227,7 @@ function restoreWork() {
   if (!snap || snap.v !== 1) return false;
   if (!applyWork(snap)) return false;
   restoredSnap = snap;
+  savedVideoMeta = snap.video || null;
   showRestoreNote(snap);
   if (snap.video) $('#srcState').textContent = '영상 다시 선택';
   toast('이전 작업 내용을 복원했습니다.');
