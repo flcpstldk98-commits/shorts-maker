@@ -1967,15 +1967,19 @@ async function runAutoGenerate() {
       try {
         const blob = res.source === 'openai' ? await openaiSpeech(res.narration) : res.source === 'server' ? await serverSpeech(res.narration) : null;
         if (blob && attachNarrationAudio(blob, res.source === 'openai' ? '나레이션(OpenAI TTS).mp3' : '나레이션(edge-tts).mp3')) {
-          voiceNote = ' · 더빙 오디오 장착 완료';
+          voiceNote = '나레이션 mp3 장착 완료 — 쇼츠 영상 만들기에 그대로 들어갑니다';
         }
       } catch (e) {
-        voiceNote = ' · 목소리 합성 실패(' + (e.message || '') + ') — 미리듣기로 확인하세요';
+        voiceNote = '목소리 합성 실패(' + (e.message || '') + ') — 미리듣기로 확인하세요';
         speakNarration(res.narration);
       }
     }
     const srcLabel = res.source === 'openai' ? 'OpenAI AI' : res.source === 'server' ? '로컬 서버' : '템플릿';
-    setAutoStatus(`✨ ${srcLabel}(${toneLabel})로 제목·자막 ${info.subs}개·나레이션${voiceNote} · 쇼츠 영상 만들기를 누르면 목소리까지 들어갑니다.`, 'ok');
+    const fellBack = openaiKey && res.source !== 'openai' ? ` (OpenAI 키 호출 실패 → ${srcLabel} 대체)` : '';
+    const lines = [`✨ ${srcLabel}(${toneLabel}) · 제목·자막 ${info.subs}개·대본 생성${fellBack}`];
+    if (voiceNote) lines.push(voiceNote);
+    else lines.push('목소리는 미리듣기만 됩니다 — 파일에 넣으려면 위 OpenAI 키 또는 무료 로컬 서버를 연결하세요');
+    setAutoStatus(lines.join(' · '), voiceNote && !voiceNote.includes('실패') ? 'ok' : '');
     toast('자동 생성 완료 — 미리보기를 확인하세요.');
   } catch (e) {
     setAutoStatus('자동 생성 실패: ' + (e.message || '알 수 없는 오류'), 'err');
