@@ -76,31 +76,50 @@ function fontStr(role, size) {
   return `${weight} ${size}px ${STACK[f]}`;
 }
 
-/* 한국어 줄바꿈: 수동 줄바꿈 우선, 넘치면 어절 단위로 접고 긴 어절은 글자 단위로 */
+/* 한국어 줄바꿈: 수동 줄바꿈 우선, 어절 단위로 접고 긴 어절은 글자 단위로.
+   한 줄만 짧게 남는 경우(고아 줄) 폭을 다시 계산해 균형을 맞춘다. */
+function greedyWrap(ctx, text, maxWidth) {
+  const out = [];
+  const words = text.split(/\s+/);
+  let line = '';
+  for (const word of words) {
+    const cand = line ? line + ' ' + word : word;
+    if (ctx.measureText(cand).width <= maxWidth) { line = cand; continue; }
+    if (line) out.push(line);
+    if (ctx.measureText(word).width > maxWidth) {
+      let chunk = '';
+      for (const ch of word) {
+        if (ctx.measureText(chunk + ch).width > maxWidth) { out.push(chunk); chunk = ch; }
+        else chunk += ch;
+      }
+      line = chunk;
+    } else {
+      line = word;
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
 function wrapLines(ctx, text, maxWidth) {
   const out = [];
   const paragraphs = String(text || '').split('\n');
   for (const para of paragraphs) {
     const p = para.trim();
     if (!p) { out.push(''); continue; }
-    const words = p.split(/\s+/);
-    let line = '';
-    for (const word of words) {
-      const cand = line ? line + ' ' + word : word;
-      if (ctx.measureText(cand).width <= maxWidth) { line = cand; continue; }
-      if (line) out.push(line);
-      if (ctx.measureText(word).width > maxWidth) {
-        let chunk = '';
-        for (const ch of word) {
-          if (ctx.measureText(chunk + ch).width > maxWidth) { out.push(chunk); chunk = ch; }
-          else chunk += ch;
-        }
-        line = chunk;
-      } else {
-        line = word;
+    let lines = greedyWrap(ctx, p, maxWidth);
+    if (lines.length > 1) {
+      const widths = lines.map(l => ctx.measureText(l).width);
+      const maxW = Math.max(...widths);
+      const minW = Math.min(...widths.slice(0, -1));
+      if (minW < maxW * 0.6) {
+        const total = widths.reduce((a, b) => a + b, 0);
+        const target = Math.min(maxWidth, Math.max((total / lines.length) * 1.06, maxW * 0.8));
+        const balanced = greedyWrap(ctx, p, target);
+        if (balanced.length <= lines.length) lines = balanced;
       }
     }
-    if (line) out.push(line);
+    out.push(...lines);
   }
   return out.filter((l, i, a) => !(l === '' && (i === 0 || i === a.length - 1) && a.length > 1));
 }
