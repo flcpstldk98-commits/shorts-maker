@@ -933,6 +933,8 @@ function setVideoFile(file) {
   state.video = { ready: false, name: file.name, duration: 0, w: 0, h: 0, size: file.size, peaks: null, peakWin: 0.2, file, url, serverId: null };
   state.clips = [];
   state.subs = [];
+  renderClips();
+  renderSubs();
   videoEl.src = url;
   videoEl.load();
   $('.wave-wrap').classList.remove('has-audio');
