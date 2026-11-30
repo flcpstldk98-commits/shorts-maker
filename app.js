@@ -1849,6 +1849,7 @@ $('#btnReset').addEventListener('click', () => {
   $('#outTopH').textContent = '560'; $('#outVidH').textContent = '880';
   $('#outZoom').textContent = '1.00×'; $('#outOffY').textContent = '0';
   $$('#fontSeg button').forEach(b => b.classList.toggle('on', b.dataset.font === 'black'));
+  $('#styleState').textContent = '고딕 굵게';
   state.head.logo = null;
   state.head.logoSmall = null;
   const prev = $('#logoPreview');
