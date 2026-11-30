@@ -164,6 +164,9 @@ textarea.area{resize:vertical;min-height:54px;line-height:1.5}
 }
 .notice-head{display:flex;align-items:center;gap:7px;font-weight:700;font-size:12px}
 .notice-head svg{stroke:var(--warn);flex:none}
+.restore-note{border-color:#C9D8F5;background:#F6F9FF}
+.restore-note .notice-head svg{stroke:#3B6BD6;fill:none;stroke-width:1.6}
+.restore-actions{display:flex;gap:6px}
 .notice p{margin:0;font-size:11.5px;color:var(--ink-2);line-height:1.6}
 .notice-steps{margin:0;padding-left:17px;font-size:11.5px;color:var(--ink-2);line-height:1.75}
 .notice-steps code{background:#F0F1F4;padding:1px 5px;border-radius:4px;font-size:11px}

@@ -53,6 +53,7 @@ app = FastAPI(title="쇼츠 스튜디오 로컬 서버", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_private_network=True,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

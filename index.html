@@ -40,6 +40,18 @@
       </summary>
       <div class="sec-body">
 
+        <div class="notice restore-note" id="restoreNote" hidden>
+          <div class="notice-head">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 1 1-2.9-6.4"/><path d="M20.5 4.5v4h-4"/></svg>
+            이전 작업 내용을 복원했습니다
+          </div>
+          <p><span id="restoreText">텍스트·자막·구간 설정을 복원했습니다.</span> <span id="restoreMeta" class="dim"></span></p>
+          <div class="restore-actions">
+            <button class="btn mini dark" id="btnRestoreVideo" type="button">영상 파일 선택</button>
+            <button class="btn mini ghost" id="btnRestoreDismiss" type="button">닫기</button>
+          </div>
+        </div>
+
         <div class="dropzone" id="dropZone" tabindex="0" role="button" aria-label="영상 파일 선택">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
           <div class="dz-main">영상 파일을 끌어다 놓거나 클릭해서 선택</div>

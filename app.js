@@ -14,7 +14,7 @@ const state = {
   video: { ready: false, name: '', duration: 0, w: 0, h: 0, size: 0, peaks: null, peakWin: 0.4, file: null, url: null, serverId: null },
   clips: [],
   subs: [{ id: 'demo', start: 0, end: 8, text: '하단 자막은 구간마다 바뀝니다' }],
-  head: { logo: null, name: '쇼츠 스튜디오', handle: '@shorts.studio', show: true, title: '원본 영상을\n한국식 쇼츠로', titleShow: true },
+  head: { logo: null, logoSmall: null, name: '쇼츠 스튜디오', handle: '@shorts.studio', show: true, title: '원본 영상을\n한국식 쇼츠로', titleShow: true },
   source: { text: '출처 : 원본 영상 · TikTok', show: true },
   style: { font: 'black', titleSize: 88, subSize: 74, topH: 560, vidH: 880, zoom: 1, offY: 0, subShow: true },
   audio: { orig: 1, dub: 1, dubName: '', dubFile: null },
@@ -930,9 +930,16 @@ function setVideoFile(file) {
   }
   if (state.video.url) URL.revokeObjectURL(state.video.url);
   const url = URL.createObjectURL(file);
+  // 새로고침 전에 쓰던 그 영상 파일을 다시 고르면 복원한 구간·자막을 그대로 이어 쓴다
+  const reattach = !!(restoredSnap && sameVideoFile(file, restoredSnap.video));
   state.video = { ready: false, name: file.name, duration: 0, w: 0, h: 0, size: file.size, peaks: null, peakWin: 0.2, file, url, serverId: null };
-  state.clips = [];
-  state.subs = [];
+  if (!reattach) {
+    state.clips = [];
+    state.subs = [];
+    restoredSnap = null;
+    hideRestoreNote();
+  }
+  keepRestoredOnLoad = reattach;
   renderClips();
   renderSubs();
   videoEl.src = url;
@@ -955,13 +962,24 @@ videoEl.addEventListener('loadedmetadata', () => {
   state.video.h = videoEl.videoHeight;
   $('#srcSpec').textContent = `${videoEl.videoWidth}×${videoEl.videoHeight} · ${tc(videoEl.duration, false)} · ${(state.video.size / 1048576).toFixed(1)}MB`;
   $('#srcState').textContent = '준비됨';
-  autoFit();
+  if (keepRestoredOnLoad) {
+    // 복원한 작업을 그대로 쓰는 경우: 자동 배치·구간 초기화 없이 이어서 편집
+    keepRestoredOnLoad = false;
+    clampWorkToVideo();
+    restoredSnap = null;
+    hideRestoreNote();
+    toast('이전에 편집하던 구간·자막을 그대로 불러왔습니다.');
+  } else {
+    autoFit();
+  }
+  renderClips();
   player.t = 0;
   try { videoEl.currentTime = Math.max(0.04, Math.min(0.6, (videoEl.duration || 1) / 10)); } catch (e) { /* noop */ }
   renderAll(0);
   updateSummary();
   drawWave();
   updateTransport();
+  scheduleSave();
   // 썸네일
   setTimeout(() => {
     try {
@@ -1042,6 +1060,8 @@ $('#logoInput').addEventListener('change', e => {
     const img = new Image();
     img.onload = () => {
       state.head.logo = img; // src 는 data URL — 캔버스·서버 렌더 모두 사용
+      state.head.logoSmall = compactDataUrl(img); // 자동 저장용 축소본
+      scheduleSave();
       const prev = $('#logoPreview');
       prev.style.backgroundImage = `url(${img.src})`;
       prev.textContent = '';
@@ -1054,6 +1074,8 @@ $('#logoInput').addEventListener('change', e => {
 });
 $('#btnLogoClear').addEventListener('click', () => {
   state.head.logo = null;
+  state.head.logoSmall = null;
+  scheduleSave();
   const prev = $('#logoPreview');
   prev.style.backgroundImage = '';
   prev.textContent = (state.head.name || '쇼').slice(0, 1);
@@ -1111,6 +1133,7 @@ document.addEventListener('keydown', e => {
 /* ───────────────────────── 더빙 ───────────────────────── */
 const dubScript = $('#dubScript');
 const dubVoice = $('#dubVoice');
+let preferredVoice = ''; // 자동 복원한 목소리 (음성 목록이 늦게 준비되면 다시 맞춤)
 
 function loadVoices() {
   if (!('speechSynthesis' in window)) {
@@ -1134,6 +1157,10 @@ function loadVoices() {
     dubVoice.appendChild(o);
   }
   if (prev) dubVoice.value = prev;
+  if (preferredVoice) {
+    const hit = Array.from(dubVoice.options).some(o => o.value === preferredVoice);
+    if (hit) dubVoice.value = preferredVoice;
+  }
 }
 loadVoices();
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = loadVoices;
@@ -1547,12 +1574,267 @@ function exportProject() {
   };
 }
 
+/* ───────────────────────── 작업 내용 자동 저장 ───────────────────────── */
+/* 입력·편집 상태를 localStorage 에 자동 저장(debounce)하고, 새로고침·재방문 시 복원합니다.
+   브라우저 보안상 File 객체(올린 영상·오디오 원본)는 저장할 수 없어 텍스트·구간 정보만 되살리고,
+   같은 영상 파일을 다시 고르면 구간·자막을 그대로 이어서 씁니다. */
+const STORE_KEY = 'shorts-maker.work.v1';
+const SAVE_DELAY = 600;
+let saveTimer = 0;
+let saveMuted = false;
+let storageWarned = false;
+let restoredSnap = null;       // 복원한 작업 스냅숏(같은 영상 재선택 판별용)
+let keepRestoredOnLoad = false;
+
+function compactDataUrl(img, max = 256) {
+  try {
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (!w || !h) return img.src || null;
+    const scale = Math.min(1, max / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  } catch (e) {
+    return img.src || null;
+  }
+}
+
+function snapshotWork() {
+  return {
+    v: 1,
+    savedAt: Date.now(),
+    head: {
+      name: state.head.name,
+      handle: state.head.handle,
+      show: !!state.head.show,
+      title: state.head.title,
+      titleShow: !!state.head.titleShow,
+      logo: state.head.logoSmall || null,
+    },
+    source: { text: state.source.text, show: !!state.source.show },
+    style: { ...state.style },
+    clips: state.clips.map(c => ({ start: num(c.start), end: num(c.end) })),
+    subs: state.subs.map(s => ({ start: num(s.start), end: num(s.end), text: String(s.text || '') })),
+    audio: {
+      orig: state.audio.orig,
+      dub: state.audio.dub,
+      script: dubScript ? dubScript.value : '',
+      voice: (dubVoice && dubVoice.value) || '',
+    },
+    server: { base: (serverBaseInput.value || '').trim() || state.server.base },
+    video: state.video.name
+      ? { name: state.video.name, size: state.video.size, duration: state.video.duration, w: state.video.w, h: state.video.h }
+      : null,
+  };
+}
+
+function saveWork() {
+  if (saveMuted) return false;
+  const snap = snapshotWork();
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(snap));
+    return true;
+  } catch (e) {
+    // 로고 이미지 때문에 저장 공간이 모자라면 로고만 빼고 한 번 더
+    if (snap.head.logo) {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify({ ...snap, head: { ...snap.head, logo: null } }));
+        return true;
+      } catch (e2) { /* 아래 공통 처리 */ }
+    }
+    if (!storageWarned) {
+      storageWarned = true;
+      toast('브라우저 저장 공간이 부족해 작업 내용을 저장하지 못했습니다.');
+    }
+    return false;
+  }
+}
+
+function scheduleSave() {
+  if (saveMuted) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveWork, SAVE_DELAY);
+}
+
+function clearSavedWork() {
+  clearTimeout(saveTimer);
+  try { localStorage.removeItem(STORE_KEY); } catch (e) { /* noop */ }
+  restoredSnap = null;
+  keepRestoredOnLoad = false;
+  hideRestoreNote();
+}
+
+function hideRestoreNote() {
+  const note = $('#restoreNote');
+  if (note) note.hidden = true;
+}
+
+function showRestoreNote(snap) {
+  const note = $('#restoreNote');
+  if (!note) return;
+  const name = snap && snap.video ? snap.video.name : '';
+  $('#restoreText').textContent = '이전에 편집하던 텍스트·자막·구간 설정을 복원했습니다.';
+  $('#restoreMeta').textContent = name
+    ? `영상 파일(${name})만 다시 선택해 주세요.`
+    : '영상 파일은 저장되지 않습니다. 이어서 편집하려면 원본 영상을 다시 선택해 주세요.';
+  note.hidden = false;
+}
+
+function setInputValue(id, value) {
+  const el = $('#' + id);
+  if (!el) return;
+  el.value = String(value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function applyWork(snap) {
+  if (!snap || snap.v !== 1) return false;
+  saveMuted = true;
+  try {
+    const head = snap.head || {};
+    if (typeof head.name === 'string') state.head.name = head.name;
+    if (typeof head.handle === 'string') state.head.handle = head.handle;
+    if (typeof head.title === 'string') state.head.title = head.title;
+    state.head.show = head.show !== false;
+    state.head.titleShow = head.titleShow !== false;
+
+    if (snap.source) {
+      if (typeof snap.source.text === 'string') state.source.text = snap.source.text;
+      state.source.show = snap.source.show !== false;
+    }
+    if (snap.style && typeof snap.style === 'object') state.style = { ...state.style, ...snap.style };
+
+    const audio = snap.audio || {};
+    if (Number.isFinite(+audio.orig)) state.audio.orig = clamp(+audio.orig, 0, 1.5);
+    if (Number.isFinite(+audio.dub)) state.audio.dub = clamp(+audio.dub, 0, 1.5);
+
+    state.clips = (Array.isArray(snap.clips) ? snap.clips : [])
+      .map(c => ({ id: uid(), start: num(c.start), end: num(c.end) }))
+      .filter(c => c.end - c.start > 0.05);
+    state.subs = (Array.isArray(snap.subs) ? snap.subs : [])
+      .map(s => ({ id: uid(), start: num(s.start), end: num(s.end), text: String(s.text == null ? '' : s.text) }));
+
+    // 화면 입력칸 반영 — 각 칸의 input 이벤트가 상태·미리보기를 다시 맞춥니다
+    $('#chName').value = state.head.name;
+    $('#chHandle').value = state.head.handle;
+    $('#titleInput').value = state.head.title;
+    $('#sourceInput').value = state.source.text;
+    $('#chShow').checked = state.head.show;
+    $('#titleShow').checked = state.head.titleShow;
+    $('#sourceShow').checked = state.source.show;
+    $('#subShow').checked = state.style.subShow !== false;
+
+    setInputValue('titleSize', Math.round(num(state.style.titleSize, 88)));
+    setInputValue('subSize', Math.round(num(state.style.subSize, 74)));
+    setInputValue('topH', Math.round(num(state.style.topH, 560)));
+    setInputValue('vidH', Math.round(num(state.style.vidH, 880)));
+    setInputValue('zoom', Math.round(num(state.style.zoom, 1) * 100));
+    setInputValue('offY', Math.round(num(state.style.offY, 0)));
+    setInputValue('origVol', Math.round(num(state.audio.orig, 1) * 100));
+    setInputValue('dubVol', Math.round(num(state.audio.dub, 1) * 100));
+
+    const font = STACK[state.style.font] ? state.style.font : 'black';
+    state.style.font = font;
+    const fontBtn = $(`#fontSeg button[data-font="${font}"]`);
+    $$('#fontSeg button').forEach(b => b.classList.toggle('on', b === fontBtn));
+    if (fontBtn) $('#styleState').textContent = fontBtn.textContent;
+
+    // 로고 (축소본 data URL 로 저장되어 있었음)
+    state.head.logoSmall = head.logo || null;
+    if (head.logo) {
+      const img = new Image();
+      img.onload = () => {
+        state.head.logo = img;
+        const prev = $('#logoPreview');
+        prev.style.backgroundImage = `url(${img.src})`;
+        prev.textContent = '';
+        renderAll(player.t);
+      };
+      img.src = head.logo;
+    }
+
+    if (audio.script) dubScript.value = audio.script;
+    if (audio.voice) {
+      preferredVoice = audio.voice;
+      if (Array.from(dubVoice.options).some(o => o.value === audio.voice)) dubVoice.value = audio.voice;
+    }
+
+    if (snap.server && snap.server.base) {
+      serverBaseInput.value = snap.server.base;
+      state.server.base = snap.server.base;
+    }
+  } finally {
+    saveMuted = false;
+  }
+
+  renderClips();
+  renderSubs();
+  updateSummary();
+  renderAll(player.t);
+  return true;
+}
+
+function restoreWork() {
+  let snap = null;
+  try { snap = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { snap = null; }
+  if (!snap || snap.v !== 1) return false;
+  if (!applyWork(snap)) return false;
+  restoredSnap = snap;
+  showRestoreNote(snap);
+  if (snap.video) $('#srcState').textContent = '영상 다시 선택';
+  toast('이전 작업 내용을 복원했습니다.');
+  return true;
+}
+
+function sameVideoFile(file, meta) {
+  if (!meta) return false;
+  if (meta.name && file.name === meta.name) return true;
+  return !!meta.size && Math.abs(file.size - meta.size) < 2048;
+}
+
+function clampWorkToVideo() {
+  const dur = state.video.duration || 0;
+  if (!dur) return;
+  state.clips = state.clips
+    .map(c => ({ ...c, start: clamp(num(c.start), 0, dur), end: clamp(num(c.end), 0, dur) }))
+    .filter(c => c.end - c.start > 0.12);
+  state.subs.forEach(s => {
+    s.start = clamp(num(s.start), 0, dur);
+    s.end = clamp(num(s.end), s.start, dur);
+  });
+}
+
+// 모든 입력·변경을 한 곳에서 감시해 저장 예약 (구간 재생 슬라이더는 제외)
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el && el.id === 'seek') return;
+  scheduleSave();
+}, true);
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el && (el.id === 'fileInput' || el.id === 'dubFile')) return;
+  scheduleSave();
+}, true);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { clearTimeout(saveTimer); saveWork(); }
+});
+window.addEventListener('pagehide', () => { clearTimeout(saveTimer); saveWork(); });
+window.addEventListener('beforeunload', () => { clearTimeout(saveTimer); saveWork(); });
+
+$('#btnRestoreVideo').addEventListener('click', () => fileInput.click());
+$('#btnRestoreDismiss').addEventListener('click', hideRestoreNote);
+
 /* ───────────────────────── 초기화 ───────────────────────── */
 $('#btnReset').addEventListener('click', () => {
   if (!confirm('제목·자막·클립을 모두 지우고 처음 상태로 돌아갑니다. 계속할까요?')) return;
+  saveMuted = true;
+  clearSavedWork();          // 브라우저에 저장해 둔 작업 내용도 함께 삭제
   state.clips = [];
   state.subs = [];
-  state.head = { logo: null, name: '쇼츠 스튜디오', handle: '@shorts.studio', show: true, title: '원본 영상을\n한국식 쇼츠로', titleShow: true };
+  state.head = { logo: null, logoSmall: null, name: '쇼츠 스튜디오', handle: '@shorts.studio', show: true, title: '원본 영상을\n한국식 쇼츠로', titleShow: true };
   state.source = { text: '출처 : 원본 영상 · TikTok', show: true };
   state.style = { font: 'black', titleSize: 88, subSize: 74, topH: 560, vidH: 880, zoom: 1, offY: 0, subShow: true };
   player.t = 0;
@@ -1568,12 +1850,23 @@ $('#btnReset').addEventListener('click', () => {
   $('#outZoom').textContent = '1.00×'; $('#outOffY').textContent = '0';
   $$('#fontSeg button').forEach(b => b.classList.toggle('on', b.dataset.font === 'black'));
   state.head.logo = null;
+  state.head.logoSmall = null;
   const prev = $('#logoPreview');
   prev.style.backgroundImage = '';
   prev.textContent = '쇼';
+  dubScript.value = '';
+  state.audio.orig = 1;
+  state.audio.dub = 1;
+  $('#origVol').value = '100';
+  $('#dubVol').value = '100';
+  $('#outOrigVol').textContent = '100%';
+  $('#outDubVol').textContent = '100%';
+  applyVolumes();
   renderClips();
   renderSubs();
   renderAll(0);
+  saveMuted = false;
+  toast('작업 내용과 저장된 기록을 모두 지웠습니다.');
 });
 
 window.addEventListener('resize', () => { drawWave(); });
@@ -1586,6 +1879,7 @@ renderClips();
 renderSubs();
 updateSummary();
 updateTransport();
+restoreWork();
 checkServer(true);
 setTimeout(() => { try { document.fonts.ready.then(() => renderAll(player.t)); } catch (e) { /* noop */ } }, 400);
 
