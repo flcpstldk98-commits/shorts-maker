@@ -2022,6 +2022,7 @@ const STORE_KEY = 'shorts-maker.work.v1';
 const SAVE_DELAY = 600;
 let saveTimer = 0;
 let saveMuted = false;
+let dirty = false;            // 마지막 저장 이후 바뀐 내용이 있는지 (바뀐 게 없으면 저장하지 않음)
 let storageWarned = false;
 let restoredSnap = null;       // 복원한 작업 스냅숏(같은 영상 재선택 판별용)
 let keepRestoredOnLoad = false;
@@ -2074,16 +2075,18 @@ function snapshotWork() {
 }
 
 function saveWork() {
-  if (saveMuted) return false;
+  if (saveMuted || !dirty) return false;
   const snap = snapshotWork();
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(snap));
+    dirty = false;
     return true;
   } catch (e) {
     // 로고 이미지 때문에 저장 공간이 모자라면 로고만 빼고 한 번 더
     if (snap.head.logo) {
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify({ ...snap, head: { ...snap.head, logo: null } }));
+        dirty = false;
         return true;
       } catch (e2) { /* 아래 공통 처리 */ }
     }
@@ -2097,6 +2100,7 @@ function saveWork() {
 
 function scheduleSave() {
   if (saveMuted) return;
+  dirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveWork, SAVE_DELAY);
 }
@@ -2107,6 +2111,7 @@ function clearSavedWork() {
   restoredSnap = null;
   keepRestoredOnLoad = false;
   savedVideoMeta = null;
+  dirty = false;
   hideRestoreNote();
 }
 
