@@ -154,7 +154,7 @@ function drawFrame(ctx, scale, compTime) {
 }
 
 function drawVideoArea(ctx, y, h) {
-  if (!state.video.ready || videoEl.readyState < 2) {
+  if (!state.video.ready || videoEl.readyState < 2 || !videoEl.videoWidth) {
     ctx.fillStyle = '#F1F2F4';
     ctx.fillRect(0, y, W, h);
     // 아이콘
@@ -562,6 +562,8 @@ async function analyzeWaveform(file) {
     state.video.peakWin = winSec;
     const wrap = $('.wave-wrap');
     if (wrap) wrap.classList.add('has-audio');
+    const we = $('#waveEmpty');
+    if (we) we.textContent = '영상을 불러오면 오디오 파형이 표시됩니다';
     drawWave();
     if (ac.close) ac.close();
     return true;
@@ -930,6 +932,9 @@ videoEl.addEventListener('loadedmetadata', () => {
 });
 
 videoEl.addEventListener('seeked', () => { if (!player.playing) renderAll(player.t); });
+['loadeddata', 'canplay', 'playing'].forEach(evt => {
+  videoEl.addEventListener(evt, () => { if (!player.playing) renderAll(player.t); });
+});
 videoEl.addEventListener('ended', () => { if (!state.export.running) pause(); });
 
 dropZone.addEventListener('click', () => fileInput.click());
