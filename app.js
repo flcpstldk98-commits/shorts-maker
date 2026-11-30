@@ -1346,56 +1346,8 @@ function supportsMime(m) {
   try { return !!(window.MediaRecorder && MediaRecorder.isTypeSupported(m)); } catch (e) { return false; }
 }
 
-/* isTypeSupported 는 통과해도 실제 인코더가 없어 0바이트가 나오는 경우가 있어
-   짧게 실제로 녹화해 보고 쓸 수 있는 형식만 고른다. */
-async function probeMime(mime) {
-  if (!supportsMime(mime)) return false;
-  const c = document.createElement('canvas');
-  c.width = 160; c.height = 284;
-  const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 284);
-  const stream = c.captureStream(15);
-  let ac2 = null, osc = null;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) {
-      ac2 = new AC();
-      osc = ac2.createOscillator();
-      const d = ac2.createMediaStreamDestination();
-      osc.connect(d);
-      osc.start();
-      stream.addTrack(d.stream.getAudioTracks()[0]);
-    }
-    let rec;
-    try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1500000 }); }
-    catch (e) { throw e; }
-    const chunks = [];
-    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    const stopped = new Promise(r => { rec.onstop = r; });
-    rec.start(70);
-    for (let i = 0; i < 7; i++) {
-      x.fillStyle = i % 2 ? '#111214' : '#EDEFF2';
-      x.fillRect(0, 0, 160, 284);
-      x.fillStyle = i % 2 ? '#EDEFF2' : '#111214';
-      x.fillRect(10, 10 + i * 12, 100, 60);
-      await wait(45);
-    }
-    try { rec.stop(); } catch (e) { /* noop */ }
-    await Promise.race([stopped, wait(1200)]);
-    return chunks.some(b => b.size > 0);
-  } catch (e) {
-    return false;
-  } finally {
-    try { if (osc) osc.stop(); } catch (e) { /* noop */ }
-    try { if (ac2) ac2.close(); } catch (e) { /* noop */ }
-  }
-}
-
-async function chooseMime() {
-  for (const m of MIME_CANDIDATES) {
-    if (!supportsMime(m)) continue;
-    if (await probeMime(m)) return m;
-  }
+function pickMime() {
+  for (const m of MIME_CANDIDATES) if (supportsMime(m)) return m;
   return 'video/webm';
 }
 
@@ -1434,11 +1386,9 @@ async function startExport(opts = {}) {
   initAudio();
   if (actx && actx.state === 'suspended') await actx.resume();
 
-  $('#expStatus').textContent = '사용할 영상 형식을 확인하는 중…';
-  const mime = opts.forceMime || await chooseMime();
-  $('#expStatus').textContent = `렌더링 준비 중… (총 ${tc(total)})`;
+  const mime = opts.forceMime || pickMime();
 
-  let rec = null, chunks = [];
+  let rec = null, chunks = [], healthTimer = 0, earlyFail = false;
   try {
     const vStream = exportCanvas.captureStream(30);
     const tracks = [...vStream.getVideoTracks()];
@@ -1451,6 +1401,15 @@ async function startExport(opts = {}) {
     });
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.start(200);
+    // 인코더가 조용히 실패하면 첫 1.6초 안에 데이터가 하나도 쌓이지 않는다 → 바로 형식 전환
+    healthTimer = setTimeout(() => {
+      if (rec.state === 'recording' && chunks.length === 0) {
+        earlyFail = true;
+        player.playing = false;
+        player.runToken++;
+        try { videoEl.pause(); } catch (err) { /* noop */ }
+      }
+    }, 1600);
   } catch (e) {
     console.error(e);
     setExportUI(false);
@@ -1472,6 +1431,7 @@ async function startExport(opts = {}) {
   } catch (e) {
     console.warn(e);
   }
+  clearTimeout(healthTimer);
   videoEl.pause();
   if (state.audio.dubName) dubEl.pause();
   await wait(450);
@@ -1485,7 +1445,7 @@ async function startExport(opts = {}) {
   exportCtx = null;
   exportCanvas = null;
 
-  if (state.export.cancel) {
+  if (state.export.cancel && !earlyFail) {
     $('#expStatus').textContent = '렌더링을 중단했습니다.';
     renderAll(player.t);
     return;
@@ -1494,7 +1454,7 @@ async function startExport(opts = {}) {
   const type = mime.split(';')[0];
   const ext = type.includes('mp4') ? 'mp4' : 'webm';
   const blob = new Blob(chunks, { type });
-  if (!blob.size) {
+  if (!blob.size || earlyFail) {
     if (!opts.retry && !String(mime).includes('webm')) {
       toast('MP4 인코더가 동작하지 않아 WebM으로 다시 시도합니다.');
       return startExport({ forceMime: 'video/webm;codecs=vp8,opus', retry: true });
