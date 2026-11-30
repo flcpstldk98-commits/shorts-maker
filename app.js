@@ -1401,15 +1401,19 @@ async function startExport(opts = {}) {
     });
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.start(200);
-    // 인코더가 조용히 실패하면 첫 1.6초 안에 데이터가 하나도 쌓이지 않는다 → 바로 형식 전환
-    healthTimer = setTimeout(() => {
-      if (rec.state === 'recording' && chunks.length === 0) {
-        earlyFail = true;
-        player.playing = false;
-        player.runToken++;
-        try { videoEl.pause(); } catch (err) { /* noop */ }
-      }
-    }, 1600);
+    // 첫 시도(주로 MP4)에서 인코더가 조용히 실패하면 2.5초 안에 데이터가 거의 쌓이지 않는다
+    // → 전체를 다 렌더하지 않고 바로 형식 전환 (WebM 재시도에는 검사를 걸지 않는다)
+    if (!opts.retry) {
+      healthTimer = setTimeout(() => {
+        const bytes = chunks.reduce((a, b) => a + (b.size || 0), 0);
+        if (rec.state === 'recording' && bytes < 50000) {
+          earlyFail = true;
+          player.playing = false;
+          player.runToken++;
+          try { videoEl.pause(); } catch (err) { /* noop */ }
+        }
+      }, 2500);
+    }
   } catch (e) {
     console.error(e);
     setExportUI(false);
@@ -1454,6 +1458,9 @@ async function startExport(opts = {}) {
   const type = mime.split(';')[0];
   const ext = type.includes('mp4') ? 'mp4' : 'webm';
   const blob = new Blob(chunks, { type });
+  window.__shortsMaker.lastExport = {
+    mime, chunkCount: chunks.length, bytes: blob.size, earlyFail, retry: !!opts.retry,
+  };
   if (!blob.size || earlyFail) {
     if (!opts.retry && !String(mime).includes('webm')) {
       toast('MP4 인코더가 동작하지 않아 WebM으로 다시 시도합니다.');
