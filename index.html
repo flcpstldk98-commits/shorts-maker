@@ -31,6 +31,43 @@
   <!-- ─────────────── 좌측 편집 패널 ─────────────── -->
   <aside class="editor" id="editor">
 
+    <!-- 0. AI 자동 생성 -->
+    <section class="auto-card" id="autoPanel">
+      <div class="auto-head">
+        <span class="auto-badge">✨ 자동 생성</span>
+        <h2>한국어 제목·자막·나레이션 한 번에</h2>
+        <p>영상만 올리면 재미있는 한국어 제목·2줄 자막·구어체 대본을 만들고, 나레이션 목소리까지 입혀 줍니다.</p>
+      </div>
+
+      <div class="tone-seg" id="autoTone" role="group" aria-label="말투 선택">
+        <button class="tone-btn on" data-tone="funny" type="button">유쾌한 썰·드립톤</button>
+        <button class="tone-btn" data-tone="shock" type="button">충격·반전 후킹톤</button>
+        <button class="tone-btn" data-tone="story" type="button">다큐·감동 스토리톤</button>
+      </div>
+
+      <button class="btn primary auto-run" id="btnAutoGenerate" type="button">
+        ✨ 재미있는 한국어 제목·자막·나레이션 자동 생성
+      </button>
+      <div class="auto-status" id="autoStatus">영상 파일을 올리면 바로 만들 수 있습니다.</div>
+
+      <details class="auto-key">
+        <summary>OpenAI API 키로 더 똑똑하게 <span class="dim">(선택 · 한 번만 입력)</span></summary>
+        <div class="row">
+          <input class="input mono" id="openaiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+          <button class="btn mini dark" id="btnSaveKey" type="button">저장</button>
+          <button class="btn mini ghost" id="btnClearKey" type="button">지우기</button>
+        </div>
+        <p class="dim" id="keyState">저장된 키 없음 · 키를 넣으면 영상 프레임을 AI가 보고 대본을 씁니다. 키는 이 브라우저에만 저장됩니다.</p>
+      </details>
+
+      <p class="auto-note">
+        <b>미리듣기는 지금 바로</b> 재생됩니다. 영상 파일 안에 나레이션 목소리까지 넣으려면
+        <b>OpenAI API 키</b> 또는 <b>무료 로컬 서버(<code>server.py</code>)</b> 중 하나만 연결하면 됩니다.
+        브라우저 기본 음성(<code>speechSynthesis</code>)은 스피커로만 나가서 녹화 파일에 담기지 않습니다.
+      </p>
+      <div class="auto-path" id="autoPath">키·서버 없이도 대본·미리듣기는 바로 됩니다.</div>
+    </section>
+
     <!-- 1. 영상 소스 -->
     <details class="sec" open>
       <summary>

@@ -19,6 +19,7 @@ const state = {
   style: { font: 'black', titleSize: 88, subSize: 74, topH: 560, vidH: 880, zoom: 1, offY: 0, subShow: true },
   audio: { orig: 1, dub: 1, dubName: '', dubFile: null },
   server: { base: 'http://127.0.0.1:8000', ok: false, caps: {} },
+  auto: { tone: 'funny' },
   export: { running: false, cancel: false },
 };
 
@@ -1247,6 +1248,7 @@ async function checkServer(silent) {
     $('#btnServerRec').hidden = false;
     $('#btnServerRender').hidden = false;
     if (!silent) toast('로컬 서버에 연결되었습니다.');
+    refreshAutoPath();
     return true;
   } catch (e) {
     state.server.ok = false;
@@ -1258,6 +1260,7 @@ async function checkServer(silent) {
     $('#btnServerRec').hidden = true;
     $('#btnServerRender').hidden = true;
     if (!silent) toast('서버에 연결하지 못했습니다. server.py가 실행 중인지 확인해 주세요.');
+    refreshAutoPath();
     return false;
   }
 }
@@ -1574,6 +1577,437 @@ function exportProject() {
   };
 }
 
+/* ───────────────────────── AI 자동 생성 (한국어 제목·자막·나레이션) ───────────────────────── */
+/* 경로 A: OpenAI API 키 — 프레임 사진으로 대본 + TTS(mp3)
+   경로 B: 로컬 서버(server.py) — 무료 분석 + edge-tts mp3
+   경로 C: 키·서버 없이 템플릿 대본 + speechSynthesis 미리듣기(파일에 안 들어감) */
+const OPENAI_KEY_STORE = 'shorts-maker.openai.key.v1';
+const TONES = {
+  funny: { label: '유쾌한 썰·드립톤', voice: 'nova', rate: 1.03, pitch: 1.10 },
+  shock: { label: '충격·반전 후킹톤', voice: 'onyx', rate: 1.08, pitch: 1.16 },
+  story: { label: '다큐·감동 스토리톤', voice: 'shimmer', rate: 0.96, pitch: 1.0 },
+};
+const LOCAL_BANKS = {
+  funny: {
+    titles: ['이거 보고\n안 웃기면 반칙', '보자마자\n빵 터진 장면', '웃기려고 만든 건\n아닐 텐데', '이건 봐도 봐도\n웃기다'],
+    subs: ['첫 장면부터\n뭔가 수상하다', '표정이\n다 말해 준다', '이건\n두 번 봐야 함', '결말은\n보고 나서 웃자', '웃음 참기\n실패 구간'],
+    narr: [
+      '자, 지금부터 집중해 보세요. 첫 장면부터 뭔가 이상합니다. 표정 하나하나가 다 웃음 포인트인데요, 마지막 장면은 꼭 보고 가셔야 합니다.',
+      '이거 웃으려고 만든 영상이 아닐 텐데요. 보면 볼수록 이상합니다. 잠깐만 시간 내서 끝까지 봐 주세요. 마지막이 진짜입니다.',
+      '오늘 웃음 하나 가져가세요. 처음엔 평범해 보이는데, 조금만 지나면 표정이 바뀝니다. 이 장면은 저장해 두고 다시 보셔도 됩니다.',
+    ],
+  },
+  shock: {
+    titles: ['아무도 몰랐던\n한 장면', '이게 진짜라고?\n반전 주의', '마지막 3초가\n전부다', '알고 보면\n소름 돋는 장면'],
+    subs: ['초반엔\n평범해 보인다', '그런데\n뭔가 다르다', '여기서\n한 번 멈춰라', '마지막 3초\n집중', '알고 보면\n더 무섭다'],
+    narr: [
+      '처음엔 평범한 장면입니다. 그런데 자세히 보면 뭔가 이상하죠. 마지막 3초에 반전이 기다리고 있습니다. 끝까지 보세요.',
+      '이 장면, 그냥 넘기면 후회합니다. 두 번째로 보면 완전히 다르게 보입니다. 특히 마지막 부분을 놓치지 마세요.',
+      '보는 순간 이해가 안 되실 수도 있습니다. 하지만 한 번 더 보면 소름이 돋습니다. 지금부터 천천히 보여드립니다.',
+    ],
+  },
+  story: {
+    titles: ['매일 같은 자리\n매일 같은 손길', '그 사람의\n하루', '조용히 쌓인\n시간', '말 없이\n이어온 일'],
+    subs: ['같은 자리\n같은 시간', '손끝에 남은\n시간', '그리고\n다음 날', '말보다\n먼저 보인다', '오늘도\n그 자리'],
+    narr: [
+      '매일 같은 자리, 매일 같은 손길. 시간이 쌓여 만들어진 장면들입니다. 오늘도 그 사람은 조용히 자기 자리를 지킵니다.',
+      '큰일이 아닙니다. 하지만 매일 하기는 어려운 일입니다. 그 하루가 모여 지금의 모습이 됩니다. 천천히 보세요.',
+      '말은 없습니다. 그런데 화면이 다 이야기합니다. 같은 시간, 같은 자리에서 이어진 기록을 보여드립니다.',
+    ],
+  },
+};
+
+let openaiKey = '';
+let autoBusy = false;
+let lastNarration = '';
+
+function setAutoStatus(msg, kind) {
+  const el = $('#autoStatus');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'auto-status' + (kind ? ' ' + kind : '');
+}
+
+function refreshAutoPath() {
+  const el = $('#autoPath');
+  if (!el) return;
+  if (openaiKey) {
+    el.textContent = 'A · OpenAI API 키 연결됨 — 프레임을 AI가 보고 대본을 쓰고, 나레이션 MP3까지 영상에 들어갑니다.';
+  } else if (state.server.ok) {
+    el.textContent = 'B · 로컬 서버 연결됨 — 무료 분석으로 대본을 쓰고, edge-tts 한국어 나레이션이 영상에 들어갑니다.';
+  } else {
+    el.textContent = 'C · 키·서버 없음 — 대본과 미리듣기는 바로 됩니다. 파일에 목소리까지 넣으려면 위 OpenAI 키 또는 PC에서 server.py를 켜세요.';
+  }
+}
+
+function setAutoTone(tone) {
+  const next = TONES[tone] ? tone : 'funny';
+  state.auto.tone = next;
+  $$('#autoTone .tone-btn').forEach(b => b.classList.toggle('on', b.dataset.tone === next));
+  refreshAutoPath();
+}
+
+function loadOpenaiKey() {
+  try { openaiKey = localStorage.getItem(OPENAI_KEY_STORE) || ''; } catch (e) { openaiKey = ''; }
+  const inp = $('#openaiKey');
+  if (inp) inp.value = openaiKey;
+  const st = $('#keyState');
+  if (st) {
+    st.textContent = openaiKey
+      ? '키 저장됨 · 이 브라우저에만 보관됩니다. (자동 저장 대상 아님)'
+      : '저장된 키 없음 · 키를 넣으면 영상 프레임을 AI가 보고 대본을 씁니다. 키는 이 브라우저에만 저장됩니다.';
+  }
+  refreshAutoPath();
+}
+
+/* 프레임 4~6장을 캔버스로 뽑는다 — File 은 저장할 수 없어도 화면은 읽을 수 있다 */
+async function captureKeyframes(n = 5) {
+  const dur = state.video.duration || 0;
+  if (!state.video.ready || !dur) return [];
+  const back = videoEl.currentTime || 0;
+  const frames = [];
+  for (let i = 0; i < n; i++) {
+    await seekVideo(dur * ((i + 0.5) / n));
+    try {
+      const vw = videoEl.videoWidth || 16;
+      const vh = videoEl.videoHeight || 9;
+      const w = 480;
+      const h = Math.max(1, Math.round((w * vh) / vw));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d').drawImage(videoEl, 0, 0, w, h);
+      frames.push(c.toDataURL('image/jpeg', 0.6));
+    } catch (e) { /* 프레임 준비 전 */ }
+  }
+  try { await seekVideo(Math.max(0.05, back)); } catch (e) { /* noop */ }
+  renderAll(player.t);
+  return frames;
+}
+
+function speakNarration(text) {
+  if (!text || !('speechSynthesis' in window)) return false;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ko-KR';
+    const t = TONES[state.auto.tone] || TONES.funny;
+    u.rate = t.rate;
+    u.pitch = t.pitch;
+    const ko = speechSynthesis.getVoices().find(v => (v.lang || '').toLowerCase().startsWith('ko'));
+    if (ko) u.voice = ko;
+    speechSynthesis.speak(u);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* 진짜 mp3 를 타임라인(더빙)에 장착 — 쇼츠 영상 만들기에서 녹음·합성된다 */
+function attachNarrationAudio(blob, name) {
+  if (!blob || !blob.size) return false;
+  const url = URL.createObjectURL(blob);
+  setDubAudio(url, name || '자동 나레이션.mp3');
+  state.audio.dub = 1;
+  $('#dubVol').value = '100';
+  $('#outDubVol').textContent = '100%';
+  if (state.audio.orig > 0.4) {
+    state.audio.orig = 0.35;
+    $('#origVol').value = '35';
+    $('#outOrigVol').textContent = '35%';
+  }
+  applyVolumes();
+  scheduleSave();
+  return true;
+}
+
+async function openaiScript(frames) {
+  const dur = +(state.video.duration || 0).toFixed(1);
+  const tone = (TONES[state.auto.tone] || TONES.funny).label;
+  const instruction = [
+    `영상 길이: ${dur}초. 말투: ${tone}.`, 
+    '반드시 JSON 객체 하나만 출력한다.',
+    'clips: 재미있는 구간 2~3개. 각 5~12초, start/end 는 초 단위 숫자, 서로 겹치지 않는다.',
+    'title: 상단 후킹 제목. 정확히 2줄, 줄바꿈은 \\n, 각 줄 12자 이내, 이모지 없음.',
+    'subtitles: clips 와 같은 개수. 각 항목은 2줄 이하 26자 이내의 재미있는 한국어 문장.',
+    'narration: 구어체 한국어 나레이션. 2~4문장 220자 이내, 실제 사람이 말하듯이.',
+    '형식: {"clips":[{"start":0,"end":8}],"title":"1줄\\n2줄","subtitles":[{"text":"..."}],"narration":"..."}',
+  ].join('\n');
+  const body = {
+    model: 'gpt-4o-mini',
+    temperature: 0.9,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: '너는 한국 유튜브 쇼츠 편집자다. 첨부한 프레임 사진들(시간 순서)을 보고 한국어 쇼츠 대본을 만든다. 설명 없이 JSON 만 출력한다.' },
+      { role: 'user', content: [{ type: 'text', text: instruction }, ...frames.map(f => ({ type: 'image_url', image_url: { url: f, detail: 'low' } }))] },
+    ],
+  };
+  const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + openaiKey },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status;
+    try { const j = await r.json(); msg = (j.error && j.error.message) || msg; } catch (e) { /* noop */ }
+    throw new Error(msg);
+  }
+  const j = await r.json();
+  const raw = ((j.choices || [])[0] || {}).message ? j.choices[0].message.content : '';
+  const text = String(raw || '').replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const data = JSON.parse(text || '{}');
+  return {
+    source: 'openai',
+    clips: Array.isArray(data.clips) ? data.clips : [],
+    title: data.title || '',
+    subtitles: Array.isArray(data.subtitles) ? data.subtitles : [],
+    narration: data.narration || '',
+  };
+}
+
+async function openaiSpeech(text) {
+  const t = TONES[state.auto.tone] || TONES.funny;
+  const r = await fetch('https://api.openai.com/v1/audio/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + openaiKey },
+    body: JSON.stringify({ model: 'tts-1', voice: t.voice, input: text.slice(0, 3800), response_format: 'mp3', speed: t.rate }),
+  });
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status;
+    try { const j = await r.json(); msg = (j.error && j.error.message) || msg; } catch (e) { /* noop */ }
+    throw new Error(msg);
+  }
+  return r.blob();
+}
+
+async function serverScript(frames) {
+  const payload = {
+    tone: state.auto.tone,
+    duration: +(state.video.duration || 0).toFixed(2),
+    peak_win: state.video.peakWin || 0.2,
+    peaks: (state.video.peaks || []).map(v => +(+v).toFixed(3)),
+    frames: frames.slice(0, 4),
+    clip_count: 3,
+  };
+  const r = await fetch(api('/api/auto-script'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.detail || 'script failed');
+  return {
+    source: 'server',
+    clips: j.clips || [],
+    title: j.title || '',
+    subtitles: j.subtitles || [],
+    narration: j.narration || '',
+  };
+}
+
+async function serverSpeech(text) {
+  const r = await fetch(api('/api/tts'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, tone: state.auto.tone }),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.blob();
+}
+
+function localWindows(n = 3) {
+  const dur = state.video.duration || 0;
+  const peaks = state.video.peaks;
+  const win = state.video.peakWin || 0.2;
+  const span = 8;
+  if (!peaks || !peaks.length) {
+    const k = Math.max(1, Math.min(n, Math.floor(dur / 6) || 1));
+    const seg = dur / k;
+    return Array.from({ length: k }, (_, i) => ({ start: +(seg * i).toFixed(1), end: +(seg * (i + 1)).toFixed(1) }));
+  }
+  const per = Math.max(1, Math.round(span / win));
+  const scores = [];
+  for (let i = 0; i + per <= peaks.length; i += Math.max(1, Math.round(per / 2))) {
+    let s = 0;
+    for (let j = i; j < i + per; j++) s += peaks[j];
+    scores.push({ i, s: s / per });
+  }
+  scores.sort((a, b) => b.s - a.s);
+  const picked = [];
+  for (const { i } of scores) {
+    const start = +(i * win).toFixed(1);
+    const end = +Math.min(dur, start + span).toFixed(1);
+    if (end - start < 2) continue;
+    if (picked.some(p => Math.min(p.end, end) - Math.max(p.start, start) > 1)) continue;
+    picked.push({ start, end });
+    if (picked.length >= n) break;
+  }
+  picked.sort((a, b) => a.start - b.start);
+  return picked.length ? picked : [{ start: 0, end: +Math.min(dur, span).toFixed(1) }];
+}
+
+function localScript() {
+  const dur = state.video.duration || 0;
+  const clips = localWindows(3);
+  const bank = LOCAL_BANKS[state.auto.tone] || LOCAL_BANKS.funny;
+  const seed = Math.round(dur * 10) + clips.length * 7;
+  return {
+    source: 'template',
+    clips,
+    title: bank.titles[seed % bank.titles.length],
+    subtitles: clips.map((_, i) => ({ text: bank.subs[(seed + i) % bank.subs.length] })),
+    narration: bank.narr[seed % bank.narr.length],
+  };
+}
+
+function applyAutoContent(res) {
+  const dur = state.video.duration || 0;
+  const clips = (res.clips || [])
+    .map(c => ({ id: uid(), start: clamp(num(c.start), 0, dur || 9999), end: clamp(num(c.end), 0, dur || 9999) }))
+    .filter(c => c.end - c.start > 0.5)
+    .sort((a, b) => a.start - b.start);
+  if (clips.length) state.clips = clips;
+
+  if (res.title) {
+    state.head.title = String(res.title).replace(/\\n/g, '\n').slice(0, 160);
+    $('#titleInput').value = state.head.title;
+  }
+
+  const texts = (res.subtitles || [])
+    .map(s => String((s && s.text) || s || '').replace(/\\n/g, '\n').trim())
+    .filter(Boolean);
+  const segs = segments();
+  let acc = 0;
+  const comps = segs.map(s => { const d = Math.max(0, s.end - s.start); const o = { start: acc, end: acc + d }; acc += d; return o; });
+  if (texts.length) {
+    if (comps.length === texts.length) {
+      state.subs = texts.map((text, i) => {
+        const s = comps[i];
+        return { id: uid(), start: +s.start.toFixed(1), end: +Math.max(s.start + 0.6, s.end - 0.1).toFixed(1), text };
+      });
+    } else {
+      const total = Math.max(0.8, comps.length ? comps[comps.length - 1].end : dur || 8);
+      const each = total / texts.length;
+      state.subs = texts.map((text, i) => ({
+        id: uid(),
+        start: +(each * i).toFixed(1),
+        end: +(Math.max(each * i + 0.6, each * (i + 1) - 0.1)).toFixed(1),
+        text,
+      }));
+    }
+  }
+
+  if (res.narration) {
+    lastNarration = String(res.narration).trim();
+    dubScript.value = lastNarration;
+  }
+
+  clipsChange();
+  updateSummary();
+  renderAll(player.t);
+  scheduleSave();
+  return { clips: state.clips.length, subs: state.subs.length };
+}
+
+async function runAutoGenerate() {
+  if (autoBusy) return;
+  if (!state.video.ready) return toast('먼저 영상 파일을 올려 주세요.');
+  const btn = $('#btnAutoGenerate');
+  autoBusy = true;
+  btn.disabled = true;
+  const toneLabel = (TONES[state.auto.tone] || TONES.funny).label;
+
+  try {
+    // C: 키도 서버도 없으면 템플릿 대본 + 바로 미리듣기 (사용자 클릭 안에서 동기 실행해야 재생이 허용됨)
+    if (!openaiKey && !state.server.ok) {
+      const res = localScript();
+      const info = applyAutoContent(res);
+      const spoke = speakNarration(res.narration);
+      setAutoStatus(
+        `템플릿(${toneLabel})으로 제목·자막 ${info.subs}개·나레이션 대본을 채웠습니다` + (spoke ? ' · 한국어 미리듣기 재생 중' : '') +
+        ' — 파일에 목소리까지 넣으려면 OpenAI 키 또는 로컬 서버를 연결하세요.',
+        'ok',
+      );
+      toast('자동 대본을 채웠습니다. 나레이션 미리듣기를 확인하세요.');
+      return;
+    }
+
+    setAutoStatus('영상에서 장면을 뽑는 중…', 'busy');
+    let frames = [];
+    try { frames = await captureKeyframes(5); } catch (e) { frames = []; }
+    if (!state.video.peaks && state.video.file) {
+      try { await analyzeWaveform(state.video.file); } catch (e) { /* noop */ }
+    }
+
+    let res = null;
+    if (openaiKey) {
+      setAutoStatus(`AI가 프레임 ${frames.length}장을 보고 ${toneLabel} 대본을 쓰는 중…`, 'busy');
+      try {
+        res = await openaiScript(frames);
+      } catch (e) {
+        setAutoStatus('OpenAI 호출 실패: ' + e.message + ' — 다음 경로로 만듭니다.', 'err');
+      }
+    }
+    if (!res && state.server.ok) {
+      setAutoStatus('로컬 서버가 장면·소리를 분석해 대본을 쓰는 중…', 'busy');
+      try {
+        res = await serverScript(frames);
+      } catch (e) {
+        setAutoStatus('서버 생성 실패: ' + e.message + ' — 템플릿으로 만듭니다.', 'err');
+      }
+    }
+    if (!res) res = localScript();
+
+    const info = applyAutoContent(res);
+
+    let voiceNote = '';
+    if (res.narration) {
+      setAutoStatus('나레이션 목소리를 합성하는 중…', 'busy');
+      try {
+        const blob = res.source === 'openai' ? await openaiSpeech(res.narration) : res.source === 'server' ? await serverSpeech(res.narration) : null;
+        if (blob && attachNarrationAudio(blob, res.source === 'openai' ? '나레이션(OpenAI TTS).mp3' : '나레이션(edge-tts).mp3')) {
+          voiceNote = ' · 더빙 오디오 장착 완료';
+        }
+      } catch (e) {
+        voiceNote = ' · 목소리 합성 실패(' + (e.message || '') + ') — 미리듣기로 확인하세요';
+        speakNarration(res.narration);
+      }
+    }
+    const srcLabel = res.source === 'openai' ? 'OpenAI AI' : res.source === 'server' ? '로컬 서버' : '템플릿';
+    setAutoStatus(`✨ ${srcLabel}(${toneLabel})로 제목·자막 ${info.subs}개·나레이션${voiceNote} · 쇼츠 영상 만들기를 누르면 목소리까지 들어갑니다.`, 'ok');
+    toast('자동 생성 완료 — 미리보기를 확인하세요.');
+  } catch (e) {
+    setAutoStatus('자동 생성 실패: ' + (e.message || '알 수 없는 오류'), 'err');
+  } finally {
+    autoBusy = false;
+    btn.disabled = false;
+  }
+}
+
+/* 자동 생성 UI 연결 */
+$('#autoTone').addEventListener('click', e => {
+  const b = e.target.closest('.tone-btn');
+  if (!b) return;
+  setAutoTone(b.dataset.tone);
+  scheduleSave();
+});
+$('#btnAutoGenerate').addEventListener('click', runAutoGenerate);
+$('#btnSaveKey').addEventListener('click', () => {
+  const v = ($('#openaiKey').value || '').trim();
+  if (!v) return toast('API 키를 입력해 주세요.');
+  openaiKey = v;
+  try { localStorage.setItem(OPENAI_KEY_STORE, v); } catch (e) { toast('키를 저장하지 못했습니다.'); }
+  loadOpenaiKey();
+  setAutoStatus('OpenAI API 키를 저장했습니다. 이제 자동 생성이 프레임을 AI에 보냅니다.', 'ok');
+});
+$('#btnClearKey').addEventListener('click', () => {
+  openaiKey = '';
+  try { localStorage.removeItem(OPENAI_KEY_STORE); } catch (e) { /* noop */ }
+  loadOpenaiKey();
+  setAutoStatus('저장된 키를 지웠습니다.', '');
+});
+
 /* ───────────────────────── 작업 내용 자동 저장 ───────────────────────── */
 /* 입력·편집 상태를 localStorage 에 자동 저장(debounce)하고, 새로고침·재방문 시 복원합니다.
    브라우저 보안상 File 객체(올린 영상·오디오 원본)는 저장할 수 없어 텍스트·구간 정보만 되살리고,
@@ -1625,6 +2059,7 @@ function snapshotWork() {
       voice: (dubVoice && dubVoice.value) || '',
     },
     server: { base: (serverBaseInput.value || '').trim() || state.server.base },
+    auto: { tone: state.auto.tone },
     video: state.video.name
       ? { name: state.video.name, size: state.video.size, duration: state.video.duration, w: state.video.w, h: state.video.h }
       : null,
@@ -1766,6 +2201,7 @@ function applyWork(snap) {
       serverBaseInput.value = snap.server.base;
       state.server.base = snap.server.base;
     }
+    if (snap.auto && TONES[snap.auto.tone]) setAutoTone(snap.auto.tone);
   } finally {
     saveMuted = false;
   }
@@ -1880,6 +2316,8 @@ renderClips();
 renderSubs();
 updateSummary();
 updateTransport();
+setAutoTone(state.auto.tone);
+loadOpenaiKey();
 restoreWork();
 checkServer(true);
 setTimeout(() => { try { document.fonts.ready.then(() => renderAll(player.t)); } catch (e) { /* noop */ } }, 400);

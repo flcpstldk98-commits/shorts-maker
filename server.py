@@ -266,16 +266,37 @@ def analyze(file: Optional[UploadFile] = File(None), id: str = Form("")) -> dict
 
 
 # ─────────────────────────── TTS ───────────────────────────
+# 쇼츠 톤별 목소리·속도·음높이 (재미있는 나레이션 톤)
+TONE_TTS = {
+    "funny": ("ko-KR-InJoonNeural", "+12%", "+16Hz"),
+    "shock": ("ko-KR-InJoonNeural", "+18%", "+26Hz"),
+    "story": ("ko-KR-SunHiNeural", "-4%", "+0Hz"),
+}
+RATE_RE = re.compile(r"^[+-]\d+%$")
+PITCH_RE = re.compile(r"^[+-]\d+Hz$")
+
+
 @app.post("/api/tts")
 def tts(payload: dict) -> FileResponse:
     text = (payload or {}).get("text", "").strip()
-    voice = (payload or {}).get("voice") or "ko-KR-SunHiNeural"
+    tone = (payload or {}).get("tone")
+    voice = (payload or {}).get("voice")
+    rate = (payload or {}).get("rate")
+    pitch = (payload or {}).get("pitch")
+    if tone in TONE_TTS:
+        v0, r0, p0 = TONE_TTS[tone]
+        voice = voice or v0
+        rate = rate or r0
+        pitch = pitch or p0
+    voice = voice or "ko-KR-SunHiNeural"
     if not text:
         raise HTTPException(400, "text 가 비었습니다.")
     if not has_module("edge_tts"):
         raise HTTPException(500, "edge-tts 가 설치되어 있지 않습니다. pip install edge-tts")
     if not voice.startswith("ko-"):
         voice = "ko-KR-SunHiNeural"
+    rate = rate if isinstance(rate, str) and RATE_RE.match(rate) else "+0%"
+    pitch = pitch if isinstance(pitch, str) and PITCH_RE.match(pitch) else "+0Hz"
 
     import asyncio
 
@@ -284,13 +305,166 @@ def tts(payload: dict) -> FileResponse:
     async def _run() -> None:
         import edge_tts
 
-        await edge_tts.Communicate(text[:4000], voice).save(str(out))
+        await edge_tts.Communicate(text[:4000], voice, rate=rate, pitch=pitch).save(str(out))
 
     try:
         asyncio.run(_run())
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(500, f"TTS 생성 실패: {exc}") from exc
     return FileResponse(out, media_type="audio/mpeg", filename=out.name)
+
+
+# ─────────────────────── 자동 쇼츠 대본 (분석 + 한국어 톤 생성) ───────────────────────
+# 브라우저가 보낸 장면 사진(frames)과 오디오 에너지(peaks)를 분석해,
+# 톤에 맞는 한국어 제목·자막·나레이션 대본을 만듭니다. API 키 없이 무료입니다.
+TONE_BANKS: dict[str, dict[str, list[str]]] = {
+    "funny": {
+        "titles": [
+            "이거 보고\n안 웃기면 반칙",
+            "보자마자\n빵 터진 장면",
+            "웃기려고 만든 건\n아닐 텐데",
+            "이건 봐도 봐도\n웃기다",
+        ],
+        "subs": [
+            "첫 장면부터\n뭔가 수상하다",
+            "표정이\n다 말해 준다",
+            "이건\n두 번 봐야 함",
+            "결말은\n보고 나서 웃자",
+            "웃음 참기\n실패 구간",
+        ],
+        "narration": [
+            "자, 지금부터 집중해 보세요. 첫 장면부터 뭔가 이상합니다. 표정 하나하나가 다 웃음 포인트인데요, 마지막 장면은 꼭 보고 가셔야 합니다.",
+            "이거 웃으려고 만든 영상이 아닐 텐데요. 보면 볼수록 이상합니다. 잠깐만 시간 내서 끝까지 봐 주세요. 마지막이 진짜입니다.",
+            "오늘 웃음 하나 가져가세요. 처음엔 평범해 보이는데, 조금만 지나면 표정이 바뀝니다. 이 장면은 저장해 두고 다시 보셔도 됩니다.",
+        ],
+    },
+    "shock": {
+        "titles": [
+            "아무도 몰랐던\n한 장면",
+            "이게 진짜라고?\n반전 주의",
+            "마지막 3초가\n전부다",
+            "알고 보면\n소름 돋는 장면",
+        ],
+        "subs": [
+            "초반엔\n평범해 보인다",
+            "그런데\n뭔가 다르다",
+            "여기서\n한 번 멈춰라",
+            "마지막 3초\n집중",
+            "알고 보면\n더 무섭다",
+        ],
+        "narration": [
+            "처음엔 평범한 장면입니다. 그런데 자세히 보면 뭔가 이상하죠. 마지막 3초에 반전이 기다리고 있습니다. 끝까지 보세요.",
+            "이 장면, 그냥 넘기면 후회합니다. 두 번째로 보면 완전히 다르게 보입니다. 특히 마지막 부분을 놓치지 마세요.",
+            "보는 순간 이해가 안 되실 수도 있습니다. 하지만 한 번 더 보면 소름이 돋습니다. 지금부터 천천히 보여드립니다.",
+        ],
+    },
+    "story": {
+        "titles": [
+            "매일 같은 자리\n매일 같은 손길",
+            "그 사람의\n하루",
+            "조용히 쌓인\n시간",
+            "말 없이\n이어온 일",
+        ],
+        "subs": [
+            "같은 자리\n같은 시간",
+            "손끝에 남은\n시간",
+            "그리고\n다음 날",
+            "말보다\n먼저 보인다",
+            "오늘도\n그 자리",
+        ],
+        "narration": [
+            "매일 같은 자리, 매일 같은 손길. 시간이 쌓여 만들어진 장면들입니다. 오늘도 그 사람은 조용히 자기 자리를 지킵니다.",
+            "큰일이 아닙니다. 하지만 매일 하기는 어려운 일입니다. 그 하루가 모여 지금의 모습이 됩니다. 천천히 보세요.",
+            "말은 없습니다. 그런데 화면이 다 이야기합니다. 같은 시간, 같은 자리에서 이어진 기록을 보여드립니다.",
+        ],
+    },
+}
+MOOD_WORDS = {
+    "bright": "밝고 화사한",
+    "dark": "차분하고 어두운",
+    "neutral": "담백한",
+}
+
+
+def frame_stats(frames: list[str]) -> dict:
+    """장면 사진들의 밝기·따뜻한 색 비율을 재서 분위기 단어를 고릅니다."""
+    if not frames or not has_module("PIL"):
+        return {}
+    import base64
+    import io
+
+    from PIL import Image
+
+    brights, warms = [], []
+    for data in frames[:6]:
+        try:
+            raw = base64.b64decode(str(data).split(",", 1)[-1])
+            im = Image.open(io.BytesIO(raw)).convert("RGB").resize((32, 18))
+            px = list(im.getdata())
+            brights.append(sum(sum(p) for p in px) / (len(px) * 3) / 255)
+            warms.append(sum(1 for (r, _g, b) in px if r > b + 12) / max(1, len(px)))
+        except Exception:  # noqa: BLE001
+            continue
+    if not brights:
+        return {}
+    b = sum(brights) / len(brights)
+    w = sum(warms) / len(warms)
+    mood = "bright" if b >= 0.62 else "dark" if b <= 0.38 else "neutral"
+    return {"brightness": round(b, 2), "warmth": round(w, 2), "mood": mood}
+
+
+def build_auto_content(tone: str, duration: float, clips: list[dict], stats: dict, keywords: str = "") -> dict:
+    bank = TONE_BANKS.get(tone, TONE_BANKS["funny"])
+    seed = int(round(duration * 10)) + len(clips) * 7 + (0 if tone == "funny" else 3 if tone == "shock" else 6)
+    mood = MOOD_WORDS.get(stats.get("mood", "neutral"), "담백한")
+
+    title = bank["titles"][seed % len(bank["titles"])]
+    subs = [{"text": bank["subs"][(seed + i) % len(bank["subs"])]} for i in range(max(1, len(clips)))]
+    narration = bank["narration"][seed % len(bank["narration"])]
+    if keywords:
+        narration = f"{keywords.strip()} 이야기입니다. " + narration
+    if stats.get("mood") and tone == "story":
+        narration = f"{mood} 장면으로 시작합니다. " + narration
+
+    return {
+        "ok": True,
+        "mode": "server",
+        "tone": tone,
+        "clips": clips,
+        "title": title,
+        "subtitles": subs,
+        "narration": narration,
+        "mood": stats.get("mood", "neutral"),
+        "duration": round(duration, 2),
+    }
+
+
+@app.post("/api/auto-script")
+def auto_script(payload: dict) -> dict:
+    payload = payload or {}
+    tone = payload.get("tone") or "funny"
+    duration = float(payload.get("duration") or 0)
+    peaks = payload.get("peaks") or []
+    frames = payload.get("frames") or []
+    keywords = str(payload.get("keywords") or "")
+    want = int(payload.get("clip_count") or 3)
+    want = max(1, min(4, want))
+
+    if duration <= 0:
+        raise HTTPException(400, "duration 이 필요합니다.")
+
+    energy = [float(x) for x in peaks if isinstance(x, (int, float))][:4000]
+    win = float(payload.get("peak_win") or 0.4)
+    win = win if 0.05 <= win <= 2 else 0.4
+    if energy:
+        clips = pick_highlights(energy, win, duration, want=want)
+    else:
+        n = max(1, min(want, int(duration // 6) or 1))
+        seg = duration / n
+        clips = [{"start": round(seg * i, 1), "end": round(seg * (i + 1), 1)} for i in range(n)]
+
+    stats = frame_stats(frames)
+    return build_auto_content(tone, duration, clips, stats, keywords)
 
 
 # ─────────────────────────── 한글 오버레이 (Pillow) ───────────────────────────

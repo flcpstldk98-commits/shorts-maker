@@ -162,6 +162,46 @@ textarea.area{resize:vertical;min-height:54px;line-height:1.5}
   border:1px solid var(--line);border-radius:9px;background:#FBFBFC;padding:12px 13px;
   display:flex;flex-direction:column;gap:8px;
 }
+/* ── AI 자동 생성 카드 ── */
+.auto-card{
+  margin:12px 12px 2px;padding:14px;border-radius:12px;
+  background:linear-gradient(160deg,#191C23 0%,#2A2F3B 100%);
+  color:#F6F7FA;display:flex;flex-direction:column;gap:10px;
+  box-shadow:0 6px 18px rgba(16,18,24,.16);
+}
+.auto-badge{
+  display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.02em;
+  background:rgba(255,255,255,.14);color:#DCE3FF;border-radius:999px;padding:3px 8px;
+}
+.auto-head h2{margin:8px 0 4px;font-size:15px;font-weight:800;letter-spacing:-.01em}
+.auto-head p{margin:0;font-size:11.5px;line-height:1.55;color:#B9BFCC}
+.tone-seg{display:grid;gap:6px}
+.tone-btn{
+  text-align:left;font:inherit;font-size:11.5px;font-weight:700;color:#D8DCE5;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);
+  border-radius:8px;padding:9px 11px;cursor:pointer;transition:background .12s,color .12s,border-color .12s;
+}
+.tone-btn:hover{background:rgba(255,255,255,.12)}
+.tone-btn.on{background:#fff;color:#12141A;border-color:#fff}
+.auto-card .btn{border-color:rgba(255,255,255,.26);background:rgba(255,255,255,.1);color:#F2F5FF}
+.auto-card .btn:hover{background:rgba(255,255,255,.18)}
+.auto-card .input{background:#fff;color:#12141A;border-color:rgba(255,255,255,.3)}
+.auto-run{width:100%;padding:11px 12px;font-weight:800;font-size:12.5px;border-radius:9px;background:#fff!important;color:#12141A!important;border-color:#fff!important}
+.auto-run:hover{background:#EEF1F8!important}
+.auto-run:disabled{opacity:.55;cursor:not-allowed}
+.auto-status{font-size:11.5px;color:#AEB6C6;line-height:1.5;min-height:15px}
+.auto-status.busy{color:#F2D57E}
+.auto-status.ok{color:#8FE3BE}
+.auto-status.err{color:#FF9C9C}
+.auto-key{background:rgba(255,255,255,.05);border-radius:8px;padding:8px 10px;font-size:11.5px}
+.auto-key summary{cursor:pointer;color:#D8DCE5;font-weight:700}
+.auto-key .row{margin-top:8px}
+.auto-key .dim{font-size:10.5px;color:#AEB6C6;margin:6px 0 0;line-height:1.5}
+.auto-note{margin:0;font-size:10.5px;line-height:1.6;color:#AEB6C6}
+.auto-note b{color:#E7ECF8}
+.auto-note code{background:rgba(255,255,255,.12);border-radius:4px;padding:1px 4px}
+.auto-path{font-size:10.5px;color:#8E97A8;border-top:1px dashed rgba(255,255,255,.16);padding-top:7px;line-height:1.5}
+
 .notice-head{display:flex;align-items:center;gap:7px;font-weight:700;font-size:12px}
 .notice-head svg{stroke:var(--warn);flex:none}
 .restore-note{border-color:#C9D8F5;background:#F6F9FF}

@@ -27,6 +27,7 @@ GitHub Pages 같은 정적 호스팅에 올려도 그대로 동작합니다(아�
 ### 편집 순서
 
 1. **영상 소스** — 원본 mp4/mov/webm 을 끌어다 놓습니다.
+   그 직후 왼쪽 맨 위 **✨ 자동 생성** 을 누르면 제목·자막·나레이션이 자동으로 채워집니다(아래 2-B).
 2. **하이라이트 클립** — `집중 구간 자동 추천` 을 누르면 오디오 에너지가 몰리는 구간 2~3개가 자동으로 잡힙니다.
    직접 `+ 클립 추가`, 시작·끝 초 수정, ↑↓ 순서 변경으로 이어 붙이는 순서를 정합니다.
 3. **상단** — 채널 로고(원형), 채널명, `@핸들`, 후킹 제목(1~2줄)을 넣습니다.
@@ -74,7 +75,8 @@ python server.py
 | GET | `/api/health` | ffmpeg·yt-dlp·edge-tts 사용 가능 여부 |
 | POST | `/api/download` | `{ "url": "..." }` → `{ id, title, duration, video_url }` |
 | POST | `/api/analyze` | multipart `file` 또는 `id` → `{ segments:[{start,end,score}] }` |
-| POST | `/api/tts` | `{ "text": "...", "voice": "ko-KR-SunHiNeural" }` → mp3 |
+| POST | `/api/tts` | `{ "text": "...", "tone": "funny|shock|story", "rate": "+12%", "pitch": "+16Hz" }` → mp3 (edge-tts) |
+| POST | `/api/auto-script` | `{ tone, duration, peaks, peak_win, frames:[dataURL], clip_count }` → `{ clips, title, subtitles, narration }` |
 | POST | `/api/render` | multipart `project`(JSON) + `file`/`id` + `dub` → `{ output_url }` |
 | GET | `/files/...` | 다운로드·업로드·출력 파일 |
 
@@ -83,7 +85,26 @@ python server.py
 
 ---
 
-## 3. 화면 구성 (레이아웃 값)
+## 2-B. ✨ 자동 한국어 나레이션·제목·자막
+
+왼쪽 맨 위 **✨ 자동 생성** 카드에서 말투를 고르고 한 번 누르면, 재미있는 한국어
+제목(2줄) · 구간별 2줄 자막 · 구어체 나레이션 대본을 만들고 나레이션 목소리까지 입힙니다.
+
+| 경로 | 준비물 | 대본 | 나레이션 목소리 | 영상 파일에 포함 |
+|---|---|---|---|---|
+| **A** OpenAI API 키 | 키 한 번 입력 (`sk-...`) | 프레임 4~6장을 AI가 보고 생성 | OpenAI TTS `tts-1` mp3 | ✅ 자동 |
+| **B** 로컬 서버 | `python server.py` 실행 | 오디오 에너지 + 프레임 밝기 분석 → 톤별 생성 | edge-tts `ko-KR-InJoonNeural` / `ko-KR-SunHiNeural` mp3 | ✅ 자동 |
+| **C** 아무것도 없음 | — | 톤별 템플릿 대본 | `speechSynthesis` 미리듣기만 | ❌ (브라우저 기본 음성은 녹화에 담기지 않음) |
+
+- API 키는 이 브라우저의 `localStorage` 에만 저장되고 작업 자동 저장 대상에는 넣지 않습니다.
+- 생성된 나레이션 mp3 는 **더빙 오디오** 로 타임라인에 붙고, `쇼츠 영상 만들기` 를 누르면 녹음에
+  포함됩니다(원본 음성은 자동으로 35%로 낮춰 목소리가 잘 들리게 합니다).
+- 톤: `유쾌한 썰·드립톤` / `충격·반전 후킹톤` / `다큐·감동 스토리톤`.
+- **속이지 않기**: `window.speechSynthesis` 는 스피커로만 나가서 `MediaRecorder` 에 들어가지 않습니다.
+  그래서 키·서버 없이도 대본과 미리듣기는 바로 되지만, 파일에 목소리까지 넣으려면 A 또는 B가 필요합니다.
+  이 사실은 화면에도 그대로 적혀 있습니다.
+
+---
 
 1080×1920 기준입니다. 모두 화면에서 실시간으로 조정됩니다.
 
@@ -176,4 +197,6 @@ Settings → Pages → Source: Deploy from a branch → main / (root)
 | 내보낸 파일이 검게 나옴 | 다른 탭을 앞에 두고 렌더한 경우 — 렌더 중에는 탭을 유지 |
 | 서버 렌더에서 한글 폰트 오류 | `SHORTS_FONT=/path/NanumGothic.ttf python server.py` |
 | 결과물 소리가 작음 | 원본·더빙 볼륨 슬라이더 조정 (각 150%까지) |
+| 자동 생성이 `OpenAI 호출 실패` | 키 오타·결제 한도·네트워크 확인. 실패하면 서버/템플릿으로 자동 대체됩니다 |
+| 나레이션 목소리가 안 들어감 | 키·서버 없이 만든 경우입니다 — 파일에 넣으려면 A(키) 또는 B(`python server.py`) 필요 |
 | GitHub Pages 페이지에서 `연결 확인` 이 실패 | 서버는 켜져 있는데 막히는 경우, 브라우저의 사설망 접근(Private Network Access) 프리플라이트가 거부된 것 — 최신 `server.py` 는 `allow_private_network` 가 켜져 있어 통과합니다. `pip install -U fastapi starlette` 로 업데이트하세요 |
