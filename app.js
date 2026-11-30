@@ -308,7 +308,8 @@ function drawFooter(ctx, y, compTime) {
 }
 
 /* ───────────────────────── 렌더 헬퍼 ───────────────────────── */
-let exportCtx = null;
+let exportCtx = null;      // 내보내기용 2D 컨텍스트
+let exportCanvas = null;   // 내보내기용 캔버스 (captureStream 대상)
 
 function renderAll(t = player.t) {
   drawFrame(previewCtx, PREVIEW_SCALE, t);
@@ -419,18 +420,35 @@ function playSegment(seg, within, compBase, token) {
     try { await videoEl.play(); } catch (e) { /* 사용자 제스처 필요 */ }
 
     let lastSt = -1, stall = 0;
+    // rAF 가 멈추는 환경(백그라운드 탭·헤드리스)에서도 프레임 루프가 이어지도록 타이머를 함께 건다
+    let waiting = false;
+    const schedule = () => {
+      if (waiting) return;
+      waiting = true;
+      let done = false;
+      const go = () => { if (done) return; done = true; waiting = false; tick(); };
+      requestAnimationFrame(go);
+      setTimeout(go, 40);
+    };
     const tick = () => {
       if (token !== player.runToken || !player.playing) return resolve();
-      const st = videoEl.currentTime;
-      const t = clamp(compBase + Math.max(0, st - seg.start), 0, compDuration());
-      player.t = t;
-      renderAll(t);
-      updateTransport();
-      if (state.export.running) updateExportProgress(t);
-      if (Math.abs(st - lastSt) < 1e-4) stall++; else { stall = 0; lastSt = st; }
-      if (stall > 100) { videoEl.pause(); return resolve(); }
-      if (st >= seg.end - 0.035 || videoEl.ended) { videoEl.pause(); return resolve(); }
-      requestAnimationFrame(tick);
+      try {
+        const st = videoEl.currentTime;
+        const t = clamp(compBase + Math.max(0, st - seg.start), 0, compDuration());
+        player.t = t;
+        renderAll(t);
+        updateTransport();
+        if (state.export.running) updateExportProgress(t);
+        if (Math.abs(st - lastSt) < 1e-4) stall++; else { stall = 0; lastSt = st; }
+        if (stall > 100) { videoEl.pause(); return resolve(); }
+        if (st >= seg.end - 0.035 || videoEl.ended) { videoEl.pause(); return resolve(); }
+      } catch (err) {
+        console.error('frame loop', err);
+        window.__shortsMaker.lastError = String((err && err.stack) || err);
+        videoEl.pause();
+        return resolve();
+      }
+      schedule();
     };
     tick();
   });
@@ -1329,11 +1347,11 @@ async function startExport() {
   if (total < 0.5) return toast('내보낼 구간이 너무 짧습니다.');
 
   state.export.cancel = false;
-  exportCtx = document.createElement('canvas');
-  exportCtx.width = W;
-  exportCtx.height = H;
-  const ectx = exportCtx.getContext('2d');
-  drawFrame(ectx, 1, 0);
+  exportCanvas = document.createElement('canvas');
+  exportCanvas.width = W;
+  exportCanvas.height = H;
+  exportCtx = exportCanvas.getContext('2d');
+  drawFrame(exportCtx, 1, 0);
 
   setExportUI(true);
   $('#resultBox').hidden = true;
@@ -1346,7 +1364,7 @@ async function startExport() {
 
   let rec = null, chunks = [], mime = pickMime();
   try {
-    const vStream = exportCtx.captureStream(30);
+    const vStream = exportCanvas.captureStream(30);
     const tracks = [...vStream.getVideoTracks()];
     if (recDest) tracks.push(...recDest.stream.getAudioTracks());
     const mix = new MediaStream(tracks);
@@ -1361,6 +1379,7 @@ async function startExport() {
     console.error(e);
     setExportUI(false);
     exportCtx = null;
+    exportCanvas = null;
     return toast('녹화를 시작하지 못했습니다. 다른 브라우저(Chrome)에서 시도해 주세요.');
   }
 
@@ -1372,7 +1391,8 @@ async function startExport() {
 
   const t0 = performance.now();
   try {
-    await runFrom(0, token);
+    // 재생이 멈춰도 렌더가 영원히 걸리지 않도록 감시 타이머를 함께 건다
+    await Promise.race([runFrom(0, token), wait(total * 1000 + 20000)]);
   } catch (e) {
     console.warn(e);
   }
@@ -1387,6 +1407,7 @@ async function startExport() {
   updatePlayIcon();
   setExportUI(false);
   exportCtx = null;
+  exportCanvas = null;
 
   if (state.export.cancel) {
     $('#expStatus').textContent = '렌더링을 중단했습니다.';
