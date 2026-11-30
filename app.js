@@ -2295,6 +2295,7 @@ $('#btnReset').addEventListener('click', () => {
   $('#outZoom').textContent = '1.00×'; $('#outOffY').textContent = '0';
   $$('#fontSeg button').forEach(b => b.classList.toggle('on', b.dataset.font === 'black'));
   $('#styleState').textContent = '고딕 굵게';
+  $('#srcState').textContent = state.video.ready ? '준비됨' : '없음';
   state.head.logo = null;
   state.head.logoSmall = null;
   const prev = $('#logoPreview');
